@@ -692,8 +692,8 @@ sub getTrackUrl {
 	my ($self, $cb, $id, $params) = @_;
 
 	$params->{_nocache} = 1;
-	# The login client is capped at CD. Ask for a playback-profile token.
-	$params->{_playback} = 1;
+	# Only Hi-Res requires the playback-profile token.
+	$params->{_playback} = 1 if ($params->{audioquality} || '') =~ /^HI_RES(?:_LOSSLESS)?$/;
 	# request the stereo asset: Dolby Atmos (EAC3) can't be decoded by faad
 	$params->{immersiveaudio} = 'false';
 
@@ -712,11 +712,13 @@ sub getToken {
 	return $cb->($token) if $token;
 
 	if ($playback) {
+		return getToken($self, $cb) if $cache->get("tidal_playback_retry_$userId");
 		return Plugins::TIDAL::API::Auth->refreshPlaybackToken(sub {
 			my $playbackToken = shift;
 			return $cb->($playbackToken) if $playbackToken;
 
 			$log->warn('hi-res playback token failed, using the standard token');
+			$cache->set("tidal_playback_retry_$userId", 1, 60);
 			getToken($self, $cb);
 		}, $userId);
 	}

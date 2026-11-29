@@ -4,14 +4,22 @@
 use strict;
 use warnings;
 
+use FindBin;
 use HTTP::Tiny ();
+require "$FindBin::Bin/../DASH.pm";
 
 my $path = shift or die "usage: mpd-to-flac manifest.mpd [start-seconds]\n";
 my $start = shift;
 $start = 0 if !defined $start || $start !~ /^\d+(?:\.\d+)?$/;
 
 $path =~ s/^["']|["']$//g;
-$path =~ s{^file://}{};
+if ($path =~ s{^file://}{}) {
+	$path =~ s/%([0-9a-fA-F]{2})/chr(hex($1))/eg;
+	if ($^O eq 'MSWin32') {
+		$path =~ s{^/([a-zA-Z]:/)}{$1};
+		$path = "//$path" unless $path =~ m{^(?:/|[a-zA-Z]:/)};
+	}
+}
 
 open my $in, '<', $path or die "open $path: $!\n";
 my $xml = do { local $/; <$in> };
@@ -22,11 +30,6 @@ my ($media) = $xml =~ /media="([^"]+)"/;
 my ($start_number) = $xml =~ /startNumber="(\d+)"/;
 $start_number = defined $start_number ? $start_number : 1;
 
-my ($timescale) = $xml =~ /timescale="(\d+)"/;
-$timescale = $timescale || 1;
-
-my ($duration) = $xml =~ /\bduration="(\d+)"/;
-
 for ($init, $media) {
 	next unless defined;
 	s/&amp;/&/g;
@@ -35,26 +38,8 @@ for ($init, $media) {
 	s/&gt;/>/g;
 }
 
-my @segment_durations;
-while ($xml =~ /<S\b([^>]*?)\/>/g) {
-	my $attrs = $1;
-	my ($d) = $attrs =~ /\bd="(\d+)"/;
-	next if !$d;
-	my ($repeat) = $attrs =~ /\br="(-?\d+)"/;
-	$repeat = 0 if !defined $repeat || $repeat < 0;
-	for (1 .. $repeat + 1) {
-		push @segment_durations, $d;
-	}
-}
-
-my $segments = scalar @segment_durations;
-if (!$segments && $duration) {
-	my ($media_duration) = $xml =~ /mediaPresentationDuration="PT(?:(\d+(?:\.\d+)?)S)"/;
-	if ($media_duration && $duration > 0) {
-		$segments = int(($media_duration * $timescale) / $duration + 0.999999);
-		@segment_durations = ($duration) x $segments;
-	}
-}
+my $timeline = Plugins::TIDAL::DASH::timeline($xml);
+my $segments = scalar @{$timeline->{durations}};
 die "DASH manifest has no FLAC segments\n" unless $init && $media && $segments;
 
 $SIG{PIPE} = sub { exit 0 };
@@ -163,20 +148,6 @@ sub _render_numbered_url {
 	return $template;
 }
 
-sub _segment_start_index {
-	my ($start_sec, $durations_ref, $scale) = @_;
-	return 0 if !$start_sec;
-
-	my $target = $start_sec * $scale;
-	my $acc = 0;
-	for (my $i = 0; $i < @$durations_ref; $i++) {
-		$acc += $durations_ref->[$i];
-		return $i if $acc > $target;
-	}
-
-	return scalar @$durations_ref;
-}
-
 sub _emit_mdat_payloads {
 	my ($segment_data) = @_;
 	my $wrote = 0;
@@ -197,10 +168,11 @@ my $init_data = fetch($init);
 my $streaminfo = _find_streaminfo_block($init_data)
 	or die "DASH init segment did not contain FLAC STREAMINFO\n";
 
+substr($streaminfo, 0, 1) = chr(ord(substr($streaminfo, 0, 1)) | 0x80);
 print STDOUT "fLaC";
 print STDOUT $streaminfo;
 
-my $first_index = _segment_start_index($start, \@segment_durations, $timescale);
+my ($first_index) = Plugins::TIDAL::DASH::segment_at($timeline, $start);
 for (my $i = $first_index; $i < $segments; $i++) {
 	my $number = $start_number + $i;
 	my $url = _render_numbered_url($media, $number);
