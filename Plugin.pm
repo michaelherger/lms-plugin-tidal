@@ -1,11 +1,18 @@
 package Plugins::TIDAL::Plugin;
 
 use strict;
+our $VERSION = '1.11.1.9';
+
 use Async::Util;
 
 use base qw(Slim::Plugin::OPMLBased);
 
+use File::Spec::Functions qw(catdir catfile);
+use File::Basename qw(dirname);
+use File::Which ();
+
 use Slim::Utils::Log;
+use Slim::Utils::Misc;
 use Slim::Utils::Prefs;
 use Slim::Utils::Strings qw(cstring);
 
@@ -65,6 +72,13 @@ sub initPlugin {
 		Plugins::TIDAL::Settings::Auth->new();
 		Plugins::TIDAL::InfoMenu->init();
 	}
+
+	my $perl = File::Spec->file_name_is_absolute($^X) && $^X =~ m{(?:^|[\\/])perl(?:\.exe)?$}i
+		? $^X : File::Which::which('perl');
+	Slim::Utils::Misc::addFindBinPaths(dirname($perl)) if $perl;
+	my $converter = catfile(File::Spec->rel2abs(dirname(__FILE__)), 'Bin', 'mpd-to-flac');
+	$prefs->set('dashConverter', $converter);
+	$log->warn("TIDAL DASH converter is not readable: $converter") unless -r $converter;
 
 	Slim::Player::ProtocolHandlers->registerHandler('tidal', 'Plugins::TIDAL::ProtocolHandler');
 	# Hijack the old wimp:// URLs

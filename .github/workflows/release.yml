@@ -16,13 +16,13 @@ jobs:
         run:
           echo "version=`egrep -o "version>(.*)</version" install.xml | egrep -o \"[0-9.]*\"`" >> $GITHUB_OUTPUT
 
-      - name: Zip Repository
-        id: zip
-        run: zip TIDAL -r API *.pm HTML Settings install.xml strings.txt README.md
-
       - name: Setup Perl
         run: |
-          sudo apt-get install -y libxml-simple-perl libdigest-sha-perl
+          sudo apt-get install -y libarchive-zip-perl libxml-simple-perl libdigest-sha-perl
+
+      - name: Zip Repository
+        id: zip
+        run: perl tools/build-manual-zip.pl .
 
       - name: Update SHA and Version in repo.xml
         id: tag

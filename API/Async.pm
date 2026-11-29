@@ -692,6 +692,8 @@ sub getTrackUrl {
 	my ($self, $cb, $id, $params) = @_;
 
 	$params->{_nocache} = 1;
+	# Only Hi-Res requires the playback-profile token.
+	$params->{_playback} = 1 if ($params->{audioquality} || '') =~ /^HI_RES(?:_LOSSLESS)?$/;
 	# request the stereo asset: Dolby Atmos (EAC3) can't be decoded by faad
 	$params->{immersiveaudio} = 'false';
 
@@ -701,12 +703,25 @@ sub getTrackUrl {
 }
 
 sub getToken {
-	my ( $self, $cb ) = @_;
+	my ( $self, $cb, $playback ) = @_;
 
 	my $userId = $self->userId;
-	my $token = $cache->get("tidal_at_$userId");
+	my $cacheKey = $playback ? "tidal_playback_at_$userId" : "tidal_at_$userId";
+	my $token = $cache->get($cacheKey);
 
 	return $cb->($token) if $token;
+
+	if ($playback) {
+		return getToken($self, $cb) if $cache->get("tidal_playback_retry_$userId");
+		return Plugins::TIDAL::API::Auth->refreshPlaybackToken(sub {
+			my $playbackToken = shift;
+			return $cb->($playbackToken) if $playbackToken;
+
+			$log->warn('hi-res playback token failed, using the standard token');
+			$cache->set("tidal_playback_retry_$userId", 1, 60);
+			getToken($self, $cb);
+		}, $userId);
+	}
 
 	Plugins::TIDAL::API::Auth->refreshToken($cb, $self->userId);
 }
@@ -749,6 +764,9 @@ sub _delete { if (CAN_MORE_HTTP_VERBS) {
 
 sub _call {
 	my ( $self, $url, $cb, $params, $headers ) = @_;
+
+	$params ||= {};
+	my $playback = delete $params->{_playback};
 
 	$self->getToken(sub {
 		my ($token) = @_;
@@ -891,7 +909,7 @@ sub _call {
 				$http->$method("$url?$query", %$headers);
 			}
 		}
-	});
+	}, $playback);
 }
 
 1;
