@@ -356,8 +356,8 @@ sub _isHiresQuality {
 	return $quality eq 'HI_RES' || $quality eq 'HI_RES_LOSSLESS';
 }
 
-# Hi-res FLAC above CD quality is delivered as MPEG-DASH. Play that when ffmpeg
-# can remux it. Otherwise ask again for the direct CD stream.
+# Hi-res FLAC above CD quality is delivered as MPEG-DASH. Play DASH when we get
+# a supported MPD manifest, otherwise ask again for the direct CD stream.
 sub _hiresNeedsCdFallback {
 	my ($result, $quality) = @_;
 
@@ -367,7 +367,12 @@ sub _hiresNeedsCdFallback {
 	my $mime = $result->{manifestMimeType} || '';
 	return 0 if $mime =~ m|application/vnd\.tidal\.bt|;
 	return 1 if $mime ne 'application/dash+xml';
-	return !Slim::Utils::Misc::findbin('ffmpeg');
+	return 1 if !Slim::Utils::Misc::findbin('mpd-to-flac');
+
+	my $manifest = eval { decode_base64($result->{manifest} || '') };
+	return 1 if $@ || !$manifest || $manifest !~ /<MPD[\s>]/;
+
+	return 0;
 }
 
 sub _writeDashManifest {
