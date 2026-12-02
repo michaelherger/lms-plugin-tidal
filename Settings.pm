@@ -66,6 +66,7 @@ sub beforeRender {
 
 	$params->{dontImportAccounts} = $prefs->get('dontImportAccounts') || {};
 	$params->{explicitAlbumHandling} = $prefs->get('explicitAlbumHandling') || {};
+	$params->{canHiRes} = Plugins::TIDAL::ProtocolHandler->canHiRes;
 }
 
 1;

@@ -15,18 +15,23 @@ use Plugins::TIDAL::API qw(AURL SCOPES GRANT_TYPE_DEVICE);
 
 use constant TOKEN_PATH => '/v1/oauth2/token';
 
+# TIDAL decides per client which quality it serves, and the login client is
+# capped at CD. Hi-Res playback requests use a client that is served Hi-Res,
+# with a token exchanged from the login's refresh token. If that fails, CD
+# quality is used.
+
 my $cache = Slim::Utils::Cache->new();
 my $log = logger('plugin.tidal');
 my $prefs = preferences('plugin.tidal');
 
-my (%deviceCodes, $cid, $sec);
+my (%deviceCodes, $cid, $sec, $playbackParams);
 
 sub init {
 	my $class = shift;
 	$cid = $prefs->get('cid');
 	$sec = $prefs->get('sec');
 
-	$class->_fetchKs(<DATA>) unless $cid && $sec;
+	$class->_fetchKs(do { local $/; <DATA> }) unless $cid && $sec && $playbackParams;
 }
 
 sub initDeviceFlow {
@@ -101,7 +106,7 @@ sub cancelDeviceAuth {
 sub _fetchKs {
 	my ($class, $data) = @_;
 
-	($cid, $sec) = @{decode_json(decode_base64(($data =~ s/[\x24\x2e]//gr) . '=' x 2))};
+	($cid, $sec, $playbackParams) = @{decode_json(decode_base64(($data =~ s/[\x24\x2e\s]//gr) . '=' x 2))};
 	$prefs->set('cid', $cid);
 	$prefs->set('sec', $sec);
 }
@@ -148,11 +153,97 @@ sub _storeTokens {
 	return $result->{access_token};
 }
 
+# Exchange the stored refresh token for a token that is allowed to fetch Hi-Res.
+# The secret goes in the form body: Basic auth is rejected for this client.
+my %pendingPlayback;
+
+sub refreshPlaybackToken {
+	my ( $class, $cb, $userId ) = @_;
+
+	# one exchange per account at a time: later callers get its result
+	if ($pendingPlayback{$userId}) {
+		push @{$pendingPlayback{$userId}}, $cb;
+		return;
+	}
+
+	$pendingPlayback{$userId} = [ $cb ];
+
+	_exchangePlaybackToken($userId, 0, sub {
+		my $token = shift;
+		$_->($token) foreach @{ delete $pendingPlayback{$userId} || [] };
+	});
+}
+
+sub _exchangePlaybackToken {
+	my ( $userId, $useLogin, $cb ) = @_;
+
+	my $profile = ($prefs->get('accounts') || {})->{$userId} || {};
+
+	# a refresh token issued to the Hi-Res client is kept apart from the login's
+	my $playbackRefreshToken = !$useLogin && $profile->{playbackRefreshToken};
+	my $refreshToken = $playbackRefreshToken || $profile->{refreshToken};
+
+	unless ($refreshToken) {
+		$log->error('Found neither access nor refresh token. Please re-authenticate.');
+		return $cb->();
+	}
+
+	__PACKAGE__->_call(TOKEN_PATH, sub {
+		my $result = shift || {};
+
+		if (!$result->{access_token}) {
+			# the Hi-Res client's refresh token may be stale, e.g. after a new login: try the login's once
+			if ($playbackRefreshToken) {
+				_updateAccount($userId, sub { delete $_[0]->{playbackRefreshToken} });
+				return _exchangePlaybackToken($userId, 1, $cb);
+			}
+
+			$log->error('Hi-Res token refresh failed: ' . ($result->{error} || 'no access token'));
+
+			# don't try again on every track
+			$cache->set("tidal_playback_failed_$userId", 1, 300);
+			return $cb->();
+		}
+
+		my $ttl = ($result->{expires_in} || 3600) - 300;
+		$ttl = 60 if $ttl < 60;
+		$cache->set("tidal_playback_at_$userId", $result->{access_token}, $ttl);
+
+		if ($result->{refresh_token} && $result->{refresh_token} ne $refreshToken) {
+			_updateAccount($userId, sub { $_[0]->{playbackRefreshToken} = $result->{refresh_token} });
+		}
+
+		$cb->($result->{access_token});
+	}, {
+		%$playbackParams,
+		grant_type    => 'refresh_token',
+		refresh_token => $refreshToken,
+		scope         => SCOPES,
+	});
+}
+
+# change the stored account, if it still exists
+sub _updateAccount {
+	my ( $userId, $change ) = @_;
+
+	my $accounts = $prefs->get('accounts') || {};
+	my $profile = $accounts->{$userId} || return;
+
+	$change->($profile);
+	$prefs->set('accounts', $accounts);
+}
+
 sub _call {
 	my ( $class, $url, $cb, $params ) = @_;
 
-	my $bearer = encode_base64(sprintf('%s:%s', $cid, $sec));
-	$bearer =~ s/\s//g;
+	my @headers = ('Content-Type' => 'application/x-www-form-urlencoded');
+
+	# callers passing a client_secret send their credentials in the form body instead of Basic auth
+	if (!$params->{client_secret}) {
+		my $bearer = encode_base64(sprintf('%s:%s', $cid, $sec));
+		$bearer =~ s/\s//g;
+		push @headers, 'Authorization' => 'Basic ' . $bearer;
+	}
 
 	$params->{client_id} ||= $cid;
 
@@ -185,8 +276,7 @@ sub _call {
 			expiry => 0,
 		}
 	)->post(AURL . $url,
-		'Content-Type' => 'application/x-www-form-urlencoded',
-		'Authorization' => 'Basic ' . $bearer,
+		@headers,
 		complex_to_query($params),
 	);
 }
@@ -194,4 +284,6 @@ sub _call {
 1;
 
 __DATA__
-$WyI0TjNu$.$NlExeDk1TEw1SzdwIiwib0tPWGZKVzM3$.$MWNYNnhhWjBQeWhnR05CZE5MbEJaZDRB$.$S0tZb3VnTWppaz0iXQ$
+$WyI0TjNu$.$NlExeDk1TEw1SzdwIiwib0tPWGZKVzM3$.$MWNYNnhhWjBQeWhnR05CZE5MbEJaZDRB$.$S0tZb3VnTWppaz0iLH$
+$siY2xpZW$.$50X2lkIjoiNkJEU1JkcEs5aHFFQlRnVS$.$IsImNsaWVudF9zZWNyZXQiOiJ4ZXVQbV$.$k3bmJwWjlJSWJMQWNR$
+$OTNzaGth$.$MVZOaGVVQXFONkljc3pqVEc4PSJ9XQ$

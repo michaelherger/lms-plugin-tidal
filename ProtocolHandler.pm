@@ -24,6 +24,28 @@ my $serverPrefs = preferences('server');
 my $log = logger('plugin.tidal');
 my $cache = Slim::Utils::Cache->new;
 
+# Hi-Res FLAC is only delivered as MPEG-DASH. Servers with native DASH support
+# (LMS-Community/slimserver#1743) can play it; others get CD quality instead.
+use constant CAN_DASH => eval { require Slim::Player::Protocols::DASH; 1 } || 0;
+
+sub canHiRes { CAN_DASH }
+
+sub _isDash {
+	my $song = shift;
+	return blessed $song && $song->pluginData('dashManifest');
+}
+
+# the MPD document of a FLAC DASH answer we can play, if it is one
+sub _dashManifest {
+	my $result = shift;
+
+	return unless CAN_DASH && ref $result && ($result->{manifestMimeType} || '') eq 'application/dash+xml';
+
+	my $manifest = decode_base64($result->{manifest} || '');
+	return $manifest if $manifest =~ /codecs\s*=\s*["']flac["']/i;
+	return;
+}
+
 # https://tidal.com/browse/track/95570766
 # https://tidal.com/browse/album/95570764
 # https://tidal.com/browse/playlist/5a36919b-251c-4fa7-802c-b659aef04216
@@ -81,6 +103,14 @@ sub new {
 	my $client = $args->{client};
 
 	my $song      = $args->{song};
+
+	if (_isDash($song)) {
+		return Slim::Player::Protocols::DASH->new({
+			%$args,
+			manifest => $song->pluginData('dashManifest'),
+		});
+	}
+
 	my $streamUrl = $song->streamUrl() || return;
 
 	main::DEBUGLOG && $log->debug( 'Remote streaming TIDAL track: ' . $streamUrl );
@@ -92,6 +122,26 @@ sub new {
 	} ) || return;
 
 	return $sock;
+}
+
+# Hi-Res (DASH) tracks are streamed by the server: the player can't fetch the
+# segments, and seeking is done by time
+sub canDirectStreamSong {
+	my ($class, $client, $song) = @_;
+	return Slim::Player::Protocols::DASH->canDirectStreamSong($client, $song) if _isDash($song);
+	return $class->SUPER::canDirectStreamSong($client, $song);
+}
+
+sub getSeekData {
+	my ($class, $client, $song, $newtime) = @_;
+	return Slim::Player::Protocols::DASH->getSeekData($client, $song, $newtime) if _isDash($song);
+	return $class->SUPER::getSeekData($client, $song, $newtime);
+}
+
+sub getSeekDataByPosition {
+	my ($class, $client, $song, $bytesReceived) = @_;
+	return Slim::Player::Protocols::DASH->getSeekDataByPosition($client, $song, $bytesReceived) if _isDash($song);
+	return $class->SUPER::getSeekDataByPosition($client, $song, $bytesReceived);
 }
 
 # Avoid scanning
@@ -166,6 +216,9 @@ sub getNextTrack {
 		return;
 	}
 
+	my $quality = $prefs->get('quality');
+	$quality = 'LOSSLESS' if $quality eq 'HI_RES_LOSSLESS' && !CAN_DASH;
+
 	Async::Util::achain(
 		steps => [
 			sub {
@@ -174,7 +227,7 @@ sub getNextTrack {
 				Plugins::TIDAL::Plugin::getAPIHandler($client)->getTrackUrl(sub {
 					$acb->($_[0])
 				}, $trackId, {
-					audioquality => $prefs->get('quality'),
+					audioquality => $quality,
 					playbackmode => 'STREAM',
 					assetpresentation => 'FULL',
 				});
@@ -182,8 +235,13 @@ sub getNextTrack {
 			sub {
 				my ($result, $acb) = @_;
 
-				if ($result && $result->{manifestMimeType} !~ m|application/vnd.tidal.bt| && $prefs->get('quality') eq 'HI_RES') {
-					$log->warn("failed to get streamable HiRes track ($url - $result->{manifestMimeType}), trying regular CD quality instead");
+				if ($quality =~ /^HI_RES/ && !(ref $result && ($result->{manifestMimeType} || '') =~ m|application/vnd.tidal.bt|) && !_dashManifest($result)) {
+					my $mime = ref $result && $result->{manifestMimeType} || 'no answer';
+					$log->warn("failed to get streamable HiRes track ($url - $mime), trying regular CD quality instead");
+
+					# a refused request may mean the Hi-Res token is no longer valid
+					Plugins::TIDAL::Plugin::getAPIHandler($client)->forgetPlaybackToken unless ref $result;
+
 					Plugins::TIDAL::Plugin::getAPIHandler($client)->getTrackUrl(sub {
 						$acb->($_[0])
 					}, $trackId, {
@@ -205,7 +263,27 @@ sub getNextTrack {
 
 			return _gotTrackError($error, $errorCb) if $error;
 
-			# no DASH or other for now
+			$song->pluginData(dashManifest => undef);
+
+			if (my $manifest = _dashManifest($response)) {
+				$song->pluginData(dashManifest => $manifest);
+				$song->pluginData(format => 'flc');
+				$song->streamUrl($url);
+
+				my $track = $song->track;
+				$track->channels(2);
+				$track->samplerate($response->{sampleRate}) if $response->{sampleRate};
+				$track->samplesize($response->{bitDepth}) if $response->{bitDepth};
+
+				if ($response->{bitDepth} && $response->{sampleRate}) {
+					$song->pluginData(bitrate => sprintf('%s-bit/%skHz', $response->{bitDepth}, $response->{sampleRate} / 1000));
+				}
+
+				$client->currentPlaylistUpdateTime( Time::HiRes::time() );
+				Slim::Control::Request::notifyFromArray( $client, [ 'newmetadata' ] );
+				return $successCb->();
+			}
+
 			if ($response->{manifestMimeType} !~ m|application/vnd.tidal.bt|) {
 				return _gotTrackError("only plays streams $response->{manifestMimeType}", $errorCb);
 			}

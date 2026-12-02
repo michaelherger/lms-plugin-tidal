@@ -692,6 +692,8 @@ sub getTrackUrl {
 	my ($self, $cb, $id, $params) = @_;
 
 	$params->{_nocache} = 1;
+	# The login client is capped at CD: Hi-Res needs a token of the Hi-Res client
+	$params->{_playback} = 1 if ($params->{audioquality} || '') eq 'HI_RES_LOSSLESS';
 	# request the stereo asset: Dolby Atmos (EAC3) can't be decoded by faad
 	$params->{immersiveaudio} = 'false';
 
@@ -700,13 +702,34 @@ sub getTrackUrl {
 	}, $params);
 }
 
+# forget the Hi-Res token, e.g. after TIDAL refused a request made with it
+sub forgetPlaybackToken {
+	my $self = shift;
+	$cache->remove('tidal_playback_at_' . $self->userId);
+}
+
 sub getToken {
-	my ( $self, $cb ) = @_;
+	my ( $self, $cb, $playback ) = @_;
 
 	my $userId = $self->userId;
-	my $token = $cache->get("tidal_at_$userId");
+
+	# the Hi-Res client failed recently: use the login's token for now
+	$playback = 0 if $playback && $cache->get("tidal_playback_failed_$userId");
+
+	my $cacheKey = $playback ? "tidal_playback_at_$userId" : "tidal_at_$userId";
+	my $token = $cache->get($cacheKey);
 
 	return $cb->($token) if $token;
+
+	if ($playback) {
+		return Plugins::TIDAL::API::Auth->refreshPlaybackToken(sub {
+			my $playbackToken = shift;
+			return $cb->($playbackToken) if $playbackToken;
+
+			$log->warn('hi-res playback token failed, using the standard token');
+			getToken($self, $cb);
+		}, $userId);
+	}
 
 	Plugins::TIDAL::API::Auth->refreshToken($cb, $self->userId);
 }
@@ -749,6 +772,9 @@ sub _delete { if (CAN_MORE_HTTP_VERBS) {
 
 sub _call {
 	my ( $self, $url, $cb, $params, $headers ) = @_;
+
+	$params ||= {};
+	my $playback = delete $params->{_playback};
 
 	$self->getToken(sub {
 		my ($token) = @_;
@@ -891,7 +917,7 @@ sub _call {
 				$http->$method("$url?$query", %$headers);
 			}
 		}
-	});
+	}, $playback);
 }
 
 1;
