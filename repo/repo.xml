@@ -1,15 +1,15 @@
 <?xml version='1.0' standalone='yes'?>
 <extensions>
   <plugins>
-    <plugin name="TIDAL" maxTarget="*" version="1.11.0" minTarget="8.3">
-      <sha>c1c09d3b7aef81d7ce9cce8c71c4f33bcf53be4e</sha>
-      <url>https://github.com/michaelherger/lms-plugin-tidal/releases/download/1.11.0/TIDAL.zip</url>
-      <icon>https://raw.githubusercontent.com/michaelherger/lms-plugin-tidal/main/HTML/EN/plugins/TIDAL/html/tidal_MTL_svg_tidal.png</icon>
-      <desc lang="EN">TIDAL for local LMS use</desc>
-      <creator>Michael Herger, philippe_44</creator>
-      <link>https://github.com/michaelherger/lms-plugin-tidal</link>
-      <title lang="EN">TIDAL local</title>
+    <plugin minTarget="8.3" version="1.11.1" maxTarget="*" name="TIDAL">
       <category>musicservices</category>
+      <title lang="EN">TIDAL local</title>
+      <icon>https://raw.githubusercontent.com/michaelherger/lms-plugin-tidal/main/HTML/EN/plugins/TIDAL/html/tidal_MTL_svg_tidal.png</icon>
+      <sha>c8a2ee1688023ad0845a445f5e4a75aec9d6e555</sha>
+      <link>https://github.com/michaelherger/lms-plugin-tidal</link>
+      <creator>Michael Herger, philippe_44</creator>
+      <url>https://github.com/michaelherger/lms-plugin-tidal/releases/download/1.11.1/TIDAL.zip</url>
+      <desc lang="EN">TIDAL for local LMS use</desc>
     </plugin>
   </plugins>
 </extensions>
