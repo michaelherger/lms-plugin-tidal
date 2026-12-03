@@ -345,6 +345,8 @@ sub getMetadataFor {
 		my $song = $client->playingSong() if $client;
 		if ($song && ($song->track->url eq $url || $song->currentTrack->url eq $url)) {
 			$meta->{bitrate} = $song->pluginData('bitrate') || 'n/a';
+			# the source format: a transcoding client (e.g. Material on LMS 9.2) needs it to show the transcoded stream's rate
+			$meta->{type} ||= $class->formatOverride($song);
 		}
 		return $meta;
 	}
