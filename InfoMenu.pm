@@ -314,17 +314,25 @@ sub menuBrowse {
 				my $feed = $_[0];
 				$rootFeeds{$key} = \$feed;
 				$cb->($feed);
-			}, $args, { id => $id } );
+			}, $args, {
+				id => $id,
+				# the album's page shows its review; play/add/insert want the tracks only
+				withReview => !$request->isCommand([['tidal_browse'], ['playlist']]),
+			} );
 
 		} elsif ( $type eq 'artist' ) {
 
 			Plugins::TIDAL::Plugin::getAPIHandler($client)->getArtist(sub {
 				my $feed = Plugins::TIDAL::Plugin::_renderItem( $client, $_[0] ) if $_[0];
-				$rootFeeds{$key} = \$feed;
-				# no need to add any action, the root 'tidal_browse' is memorized and cliQuery
-				# will provide us with item_id hierarchy. All we need is to know where our root
-				# by prefixing item_id with a min 8-digits length hex string
-				$cb->($feed);
+				# the artist's menu is a page of its own (with its Biography): open it in place
+				Plugins::TIDAL::Plugin::_artistWithMenu($client, $feed, sub {
+					$feed = shift;
+					$rootFeeds{$key} = \$feed;
+					# no need to add any action, the root 'tidal_browse' is memorized and cliQuery
+					# will provide us with item_id hierarchy. All we need is to know where our root
+					# by prefixing item_id with a min 8-digits length hex string
+					$cb->($feed);
+				});
 			}, $id );
 
 		} elsif ( $type eq 'playlist' ) {
@@ -541,6 +549,15 @@ sub _menuAlbumInfo {
 
 	my $id = $params->{id};
 
+	# the album's review, asked beside the album and shown when TIDAL has one
+	my ($review, $send);
+	my $pending = 2;
+
+	$api->albumReview( sub {
+		$review = Plugins::TIDAL::Plugin::_stripMarkup(shift);
+		$send->() unless --$pending;
+	}, $id );
+
 	$api->album( sub {
 		my $album = shift;
 
@@ -578,7 +595,12 @@ sub _menuAlbumInfo {
 		} );
 
 		my $icon = Plugins::TIDAL::API->getImageUrl($album, 'usePlaceholder');
-		$cb->($icon, $album);
+
+		$send = sub {
+			push @$items, Plugins::TIDAL::Plugin::_textItem($api->client, 'DESCRIPTION', $review) if $review;
+			$cb->($icon, $album);
+		};
+		$send->() unless --$pending;
 
 	}, $id );
 }
