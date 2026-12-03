@@ -112,6 +112,28 @@ sub similarArtists {
 	});
 }
 
+# An artist's biography, or an album's review, as TIDAL writes it: the text, or nothing when it has none.
+sub artistBio {
+	my ($self, $cb, $id) = @_;
+	$self->_getText("/artists/$id/bio", $cb);
+}
+
+sub albumReview {
+	my ($self, $cb, $id) = @_;
+	$self->_getText("/albums/$id/review", $cb);
+}
+
+sub _getText {
+	my ($self, $url, $cb) = @_;
+
+	$self->_get($url, sub {
+		my $result = shift;
+		$cb->($result && ref $result eq 'HASH' ? $result->{text} : undef);
+	}, {
+		_notFound => 1,
+	});
+}
+
 sub artistAlbums {
 	my ($self, $cb, $id, $type) = @_;
 
@@ -800,6 +822,7 @@ sub _call {
 			my $personalCache = delete $params->{_personal} ? ($self->userId . ':') : '';
 			my $method = delete $params->{_method} || 'get';
 			my $pageSize = delete $params->{_page} || DEFAULT_LIMIT;
+			my $notFound = delete $params->{_notFound};
 
 			$params->{limit} ||= DEFAULT_LIMIT;
 
@@ -898,6 +921,14 @@ sub _call {
 				},
 				sub {
 					my ($http, $error) = @_;
+
+					# TIDAL answers 404 for an artist without a biography or an album without a review: that is
+					# its answer, kept like a text so it isn't asked again until the cache expires. Other errors keep nothing.
+					if ($notFound && ($error || '') =~ /^404\b/) {
+						main::INFOLOG && $log->is_info && $log->info("None at $url");
+						$cache->set($cacheKey, {}, $ttl) unless $noCache;
+						return $cb->({});
+					}
 
 					$log->warn("Error: $error");
 					main::DEBUGLOG && $log->is_debug && $log->debug(Data::Dump::dump($http));

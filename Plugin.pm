@@ -269,8 +269,13 @@ sub browseArtistMenu {
 				} @$items ];
 			}
 
-			if (scalar @$items == 1 && ref $items->[0]->{items}) {
-				$items = $items->[0]->{items};
+			if (scalar @$items == 1) {
+				return _artistWithMenu($client, $items->[0], sub {
+					my $row = shift;
+					$cb->( {
+						items => ref $row->{items} ? $row->{items} : [ $row ]
+					} );
+				});
 			}
 
 			$cb->( {
@@ -650,12 +655,102 @@ sub getMix {
 sub getAlbum {
 	my ( $client, $cb, $args, $params ) = @_;
 
-	getAPIHandler($client)->albumTracks(sub {
-		my $items = _renderTracks(shift);
+	my $api = getAPIHandler($client);
+
+	# The review only when the album's page is looked at, never when the album is played. XMLBrowser asks for rows
+	# at a position whenever the page is shown or a row under it is opened (the review is kept by then, so that asks
+	# nothing new), and for no position when it plays: Play/Add on the row, a track tapped on the page (cut back to
+	# the album), a favourite through the ProtocolHandler.
+	if ( !($params->{withReview} // defined $args->{index}) ) {
+		return $api->albumTracks(sub {
+			$cb->( {
+				items => _renderTracks(shift)
+			} );
+		}, $params->{id});
+	}
+
+	# the album's review, asked beside its tracks and shown after them when TIDAL has one
+	my ($items, $review);
+	my $pending = 2;
+	my $done = sub {
+		return if --$pending;
+		push @$items, _textItem($client, 'DESCRIPTION', $review) if $review;
 		$cb->( {
 			items => $items
 		} );
+	};
+
+	$api->albumTracks(sub {
+		$items = _renderTracks(shift);
+		$done->();
 	}, $params->{id});
+
+	$api->albumReview(sub {
+		$review = _stripMarkup(shift);
+		$done->();
+	}, $params->{id});
+}
+
+# An artist's menu, with a Biography where TIDAL has one, as the Qobuz plugin shows it: asked as the page opens.
+sub getArtistPage {
+	my ( $client, $cb, $args, $params ) = @_;
+
+	getAPIHandler($client)->artistBio(sub {
+		my $bio = _stripMarkup(shift);
+		$cb->( {
+			items => [ @{$params->{items}}, $bio ? {
+				name  => cstring($client, 'PLUGIN_TIDAL_BIOGRAPHY'),
+				image => $params->{image},
+				items => [{
+					name => $bio,
+					type => 'textarea',
+				}],
+			} : () ],
+		} );
+	}, $params->{id});
+}
+
+# an artist row with its menu in place, for callers that show the menu itself rather than the row
+sub _artistWithMenu {
+	my ($client, $row, $cb) = @_;
+
+	return $cb->($row) unless ref $row && ref $row->{url} eq 'CODE' && $row->{url} == \&getArtistPage;
+
+	getArtistPage($client, sub {
+		my %open = %$row;
+		delete @open{qw(url passthrough)};
+		$open{items} = $_[0]->{items};
+		$cb->(\%open);
+	}, {}, $row->{passthrough}->[0]);
+}
+
+# a row that opens a text, as the Qobuz plugin shows an album's description
+sub _textItem {
+	my ($client, $title, $text) = @_;
+
+	return {
+		name  => cstring($client, $title),
+		items => [{
+			name => $text,
+			type => 'textarea',
+		}],
+	};
+}
+
+# TIDAL's texts link artists and albums as [wimpLink artistId="..."]Name[/wimpLink] and end each paragraph
+# with a single <br/>: keep the names, and leave a blank line between paragraphs so they read apart
+sub _stripMarkup {
+	my $text = shift;
+
+	return '' unless defined $text && !ref $text;
+
+	$text =~ s{\[wimpLink[^\]]*\](.*?)\[/wimpLink\]}{$1}gs;
+	$text =~ s{<br\s*/?>}{\n}gi;
+	$text =~ s{<[^>]*>}{}g;
+	$text =~ s/^\s+|\s+$//g;
+	$text =~ s/[ \t]*\n\s*/\n\n/g;
+
+	return $text;
 }
 
 sub getGenres {
@@ -1133,14 +1228,18 @@ sub _renderArtist {
 		},
 	};
 
+	my $image = Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder');
+
 	return scalar @$items > 1
 	? {
 		name => $item->{name},
 		textkey => $args->{sorted} ? substr( uc($item->{name}), 0, 1 ) : undef,
 		type => 'outline',
-		items => $items,
+		# opened as a page, so it can carry the artist's Biography (getArtistPage)
+		url => \&getArtistPage,
+		passthrough => [{ id => $item->{id}, items => $items, image => $image }],
 		itemActions => $itemActions,
-		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
+		image => $image,
 	}
 	: {
 		%{$items->[0]},
