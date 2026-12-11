@@ -3,6 +3,8 @@ package Plugins::TIDAL::InfoMenu;
 use strict;
 use Tie::Cache::LRU;
 
+use Async::Util;
+
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 use Slim::Utils::Strings qw(cstring);
@@ -549,60 +551,68 @@ sub _menuAlbumInfo {
 
 	my $id = $params->{id};
 
-	# the album's review, asked beside the album and shown when TIDAL has one
-	my ($review, $send);
-	my $pending = 2;
+	Async::Util::achain(
+		steps => [
+			sub {
+				my (undef, $acb) = @_;
 
-	$api->albumReview( sub {
-		$review = Plugins::TIDAL::Plugin::_stripMarkup(shift);
-		$send->() unless --$pending;
-	}, $id );
+				$api->album( sub {
+					my $album = shift;
 
-	$api->album( sub {
-		my $album = shift;
+				# play/add/add_next options except for skins that don't want it
+				my $base = _menuBase($api->client, 'album', $id, $params);
+				push @$items, @$base if @$base;
 
-		# play/add/add_next options except for skins that don't want it
-		my $base = _menuBase($api->client, 'album', $id, $params);
-		push @$items, @$base if @$base;
+				push @$items, ( {
+					type => 'playlist',
+					name =>  $album->{artist}->{name} || $album->{artists}->[0]->{name},,
+					label => 'ARTIST',
+					itemActions => {
+						items => {
+							command     => ['tidal_browse', 'items'],
+							fixedParams => { type => 'artist', id => $album->{artist}->{id} },
+						},
+					},
+				}, {
+					type => 'text',
+					name => $album->{numberOfTracks} || 0,
+					label => 'TRACK_NUMBER',
+				}, {
+					type => 'text',
+					name => substr($album->{releaseDate}, 0, 4),
+					label => 'YEAR',
+				}, {
+					type => 'text',
+					name => sprintf('%s:%02s', int($album->{duration} / 60), $album->{duration} % 60),
+					label => 'LENGTH',
+				}, {
+					type  => 'text',
+					name  => $album->{url},
+					label => 'URL',
+					parseURLs => 1
+				} );
 
-		push @$items, ( {
-			type => 'playlist',
-			name =>  $album->{artist}->{name} || $album->{artists}->[0]->{name},,
-			label => 'ARTIST',
-			itemActions => {
-				items => {
-					command     => ['tidal_browse', 'items'],
-					fixedParams => { type => 'artist', id => $album->{artist}->{id} },
-				},
+					$acb->($album);
+				}, $id );
 			},
-		}, {
-			type => 'text',
-			name => $album->{numberOfTracks} || 0,
-			label => 'TRACK_NUMBER',
-		}, {
-			type => 'text',
-			name => substr($album->{releaseDate}, 0, 4),
-			label => 'YEAR',
-		}, {
-			type => 'text',
-			name => sprintf('%s:%02s', int($album->{duration} / 60), $album->{duration} % 60),
-			label => 'LENGTH',
-		}, {
-			type  => 'text',
-			name  => $album->{url},
-			label => 'URL',
-			parseURLs => 1
-		} );
+			# the album's review, shown after the album's facts when TIDAL has one
+			sub {
+				my ($album, $acb) = @_;
 
-		my $icon = Plugins::TIDAL::API->getImageUrl($album, 'usePlaceholder');
+				$api->albumReview( sub {
+					my $review = Plugins::TIDAL::Plugin::_stripMarkup(shift);
+					push @$items, Plugins::TIDAL::Plugin::_textItem($api->client, 'DESCRIPTION', $review) if $review;
+					$acb->($album);
+				}, $id );
+			},
+		],
+		cb => sub {
+			my ($album) = @_;
 
-		$send = sub {
-			push @$items, Plugins::TIDAL::Plugin::_textItem($api->client, 'DESCRIPTION', $review) if $review;
+			my $icon = Plugins::TIDAL::API->getImageUrl($album, 'usePlaceholder');
 			$cb->($icon, $album);
-		};
-		$send->() unless --$pending;
-
-	}, $id );
+		}
+	);
 }
 
 sub _menuArtistInfo {

@@ -130,7 +130,7 @@ sub _getText {
 		my $result = shift;
 		$cb->($result && ref $result eq 'HASH' ? $result->{text} : undef);
 	}, {
-		_notFound => 1,
+		_cacheNotFoundResponse => 1,
 	});
 }
 
@@ -822,7 +822,7 @@ sub _call {
 			my $personalCache = delete $params->{_personal} ? ($self->userId . ':') : '';
 			my $method = delete $params->{_method} || 'get';
 			my $pageSize = delete $params->{_page} || DEFAULT_LIMIT;
-			my $notFound = delete $params->{_notFound};
+			my $cacheNotFoundResponse = delete $params->{_cacheNotFoundResponse};
 
 			$params->{limit} ||= DEFAULT_LIMIT;
 
@@ -924,7 +924,7 @@ sub _call {
 
 					# TIDAL answers 404 for an artist without a biography or an album without a review: that is
 					# its answer, kept like a text so it isn't asked again until the cache expires. Other errors keep nothing.
-					if ($notFound && ($error || '') =~ /^404\b/) {
+					if ($cacheNotFoundResponse && ($error || '') =~ /^404\b/) {
 						main::INFOLOG && $log->is_info && $log->info("None at $url");
 						$cache->set($cacheKey, {}, $ttl) unless $noCache;
 						return $cb->({});

@@ -657,42 +657,43 @@ sub getAlbum {
 
 	my $api = getAPIHandler($client);
 
+	my @steps = (sub {
+		my (undef, $acb) = @_;
+
+		$api->albumTracks(sub {
+			$acb->(_renderTracks(shift));
+		}, $params->{id});
+	});
+
 	# The review only when the album's page is looked at, never when the album is played. XMLBrowser asks for rows
 	# at a position whenever the page is shown or a row under it is opened (the review is kept by then, so that asks
 	# nothing new), and for no position when it plays: Play/Add on the row, a track tapped on the page (cut back to
 	# the album), a favourite through the ProtocolHandler.
-	if ( !($params->{withReview} // defined $args->{index}) ) {
-		return $api->albumTracks(sub {
-			$cb->( {
-				items => _renderTracks(shift)
-			} );
+	push @steps, sub {
+		my ($items, $acb) = @_;
+
+		$api->albumReview(sub {
+			my $review = _stripMarkup(shift);
+			push @$items, _textItem($client, 'DESCRIPTION', $review) if $review;
+			$acb->($items);
 		}, $params->{id});
-	}
+	} if $params->{withReview} // defined $args->{index};
 
-	# the album's review, asked beside its tracks and shown after them when TIDAL has one
-	my ($items, $review);
-	my $pending = 2;
-	my $done = sub {
-		return if --$pending;
-		push @$items, _textItem($client, 'DESCRIPTION', $review) if $review;
-		$cb->( {
-			items => $items
-		} );
-	};
+	Async::Util::achain(
+		steps => \@steps,
+		cb => sub {
+			my ($items) = @_;
 
-	$api->albumTracks(sub {
-		$items = _renderTracks(shift);
-		$done->();
-	}, $params->{id});
-
-	$api->albumReview(sub {
-		$review = _stripMarkup(shift);
-		$done->();
-	}, $params->{id});
+			$cb->( {
+				items => $items
+			} );
+		}
+	);
 }
 
 # An artist's menu, with a Biography where TIDAL has one, as the Qobuz plugin shows it: asked as the page opens.
-sub getArtistPage {
+# The menu comes from _renderArtist as it is; the Biography is all this adds.
+sub getBiography {
 	my ( $client, $cb, $args, $params ) = @_;
 
 	getAPIHandler($client)->artistBio(sub {
@@ -710,15 +711,17 @@ sub getArtistPage {
 	}, $params->{id});
 }
 
-# an artist row with its menu in place, for callers that show the menu itself rather than the row
+# an artist row with its menu in place, for callers that show the menu itself rather than the row (Browse on TIDAL's
+# single match, the info menu's Artist link). Only a row _renderArtist flagged artistMenuWithBiography is opened;
+# anything else comes back as it is.
 sub _artistWithMenu {
 	my ($client, $row, $cb) = @_;
 
-	return $cb->($row) unless ref $row && ref $row->{url} eq 'CODE' && $row->{url} == \&getArtistPage;
+	return $cb->($row) unless ref $row && $row->{artistMenuWithBiography};
 
-	getArtistPage($client, sub {
+	getBiography($client, sub {
 		my %open = %$row;
-		delete @open{qw(url passthrough)};
+		delete @open{qw(url passthrough artistMenuWithBiography)};
 		$open{items} = $_[0]->{items};
 		$cb->(\%open);
 	}, {}, $row->{passthrough}->[0]);
@@ -1235,9 +1238,11 @@ sub _renderArtist {
 		name => $item->{name},
 		textkey => $args->{sorted} ? substr( uc($item->{name}), 0, 1 ) : undef,
 		type => 'outline',
-		# opened as a page, so it can carry the artist's Biography (getArtistPage)
-		url => \&getArtistPage,
+		# opened as a page, so it can carry the artist's Biography (getBiography)
+		url => \&getBiography,
 		passthrough => [{ id => $item->{id}, items => $items, image => $image }],
+		# tells _artistWithMenu this row's menu is the one getBiography opens
+		artistMenuWithBiography => 1,
 		itemActions => $itemActions,
 		image => $image,
 	}
@@ -1245,7 +1250,7 @@ sub _renderArtist {
 		%{$items->[0]},
 		name => $item->{name},
 		itemActions => $itemActions,
-		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
+		image => $image,
 	};
 }
 
