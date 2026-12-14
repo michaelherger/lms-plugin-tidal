@@ -11,6 +11,7 @@ use Slim::Utils::Strings qw(cstring);
 
 use Plugins::TIDAL::API::Async;
 use Plugins::TIDAL::API::Auth;
+use Plugins::TIDAL::PlaylistImage;
 use Plugins::TIDAL::ProtocolHandler;
 
 use constant MODULE_MATCH_REGEX => qr/MIX_LIST|MIXED_TYPES_LIST|PLAYLIST_LIST|ALBUM_LIST|TRACK_LIST|HORIZONTAL_LIST/;
@@ -65,6 +66,8 @@ sub initPlugin {
 		Plugins::TIDAL::Settings::Auth->new();
 		Plugins::TIDAL::InfoMenu->init();
 	}
+
+	Plugins::TIDAL::PlaylistImage->init();
 
 	Slim::Player::ProtocolHandlers->registerHandler('tidal', 'Plugins::TIDAL::ProtocolHandler');
 	# Hijack the old wimp:// URLs
@@ -961,7 +964,8 @@ sub _renderPlaylist {
 		# play => 'tidal://playlist:' . $item->{uuid},
 		type => 'playlist',
 		url => \&getPlaylist,
-		image => Plugins::TIDAL::API->getImageUrl($item),
+		# TIDAL replaces playlist pictures: favorites and pins need a URL that follows
+		image => Plugins::TIDAL::PlaylistImage->url($item, Plugins::TIDAL::API->getImageUrl($item)),
 		passthrough => [ { uuid => $item->{uuid}, creatorId => $item->{creator}->{id} } ],
 		itemActions => {
 			info => {
