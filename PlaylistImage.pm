@@ -81,6 +81,9 @@ sub _currentImage {
 	my $known = $cache->get(_cacheKey($uuid));
 	return $cb->($known->{image}) if $known && time() - $known->{time} < REFRESH_AFTER;
 
+	# without an account we can't ask TIDAL
+	return $cb->($known && $known->{image}) unless Plugins::TIDAL::API->getSomeUserId();
+
 	Plugins::TIDAL::Plugin::getAPIHandler()->playlistData(sub {
 		my $playlist = shift;
 		my $image = $playlist && $playlist->{uuid} && Plugins::TIDAL::API->getImageUrl($playlist);
