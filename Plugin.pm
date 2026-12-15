@@ -193,7 +193,7 @@ sub handleFeed {
 	},{
 		name => cstring($client, 'PLUGIN_TIDAL_MY_MIX'),
 		image => 'plugins/TIDAL/html/mix_MTL_svg_stream.png',
-		type => 'playlist',
+		type => 'link',
 		url => \&getMyMixes,
 	},{
 		name => cstring($client, 'PLAYLISTS'),
