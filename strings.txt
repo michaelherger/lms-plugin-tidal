@@ -364,6 +364,20 @@ PLUGIN_TIDAL_REMOVE_FROM_PLAYLIST
 	HU	Eltávolítás erről a lejátszási listáról
 	NL	Verwijder van deze afspeellijst
 
+PLUGIN_TIDAL_NEW_SEARCH
+	DE	Neue Suche
+	EN	New search
+	ES	Nueva búsqueda
+	FR	Nouvelle recherche
+	NL	Nieuwe zoekopdracht
+
+PLUGIN_TIDAL_CLEAR_SEARCH_HISTORY
+	DE	Suchverlauf löschen
+	EN	Clear search history
+	ES	Limpiar historial de búsqueda
+	FR	Effacer l'historique de recherche
+	NL	Verwijder zoekgeschiedenis
+
 PLUGIN_TIDAL_EXPLICIT_ALBUMS
 	DA	Albumsfilter
 	DE	Albenfilter

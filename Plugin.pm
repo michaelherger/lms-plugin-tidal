@@ -2,6 +2,8 @@ package Plugins::TIDAL::Plugin;
 
 use strict;
 use Async::Util;
+use List::Util qw(first);
+use URI::Escape qw(uri_escape_utf8);
 
 use base qw(Slim::Plugin::OPMLBased);
 
@@ -14,6 +16,7 @@ use Plugins::TIDAL::API::Auth;
 use Plugins::TIDAL::ProtocolHandler;
 
 use constant MODULE_MATCH_REGEX => qr/MIX_LIST|MIXED_TYPES_LIST|PLAYLIST_LIST|ALBUM_LIST|TRACK_LIST|HORIZONTAL_LIST/;
+use constant MAX_RECENT_SEARCHES => 30;
 
 my $log = Slim::Utils::Log->addLogCategory({
 	category     => 'plugin.tidal',
@@ -87,6 +90,8 @@ sub initPlugin {
 	Slim::Menu::GlobalSearch->registerInfoProvider( tidalSearch => (
 		func => \&searchMenu
 	) );
+
+	Slim::Control::Request::addDispatch( [ 'tidal', 'recentsearches' ], [ 1, 0, 1, \&recentSearchesCLI ] );
 
 	$class->SUPER::initPlugin(
 		feed   => \&handleFeed,
@@ -225,16 +230,8 @@ sub handleFeed {
 	},{
 		name  => cstring($client, 'SEARCH'),
 		image => 'html/images/search.png',
-		type  => 'search',
-		url   => sub {
-			my ($client, $cb, $params) = @_;
-			my $menu = searchMenu($client, {
-				search => lc($params->{search})
-			});
-			$cb->({
-				items => $menu->{items}
-			});
-		},
+		type  => 'link',
+		url   => \&getSearches,
 	},{
 		name  => cstring($client, 'GENRES'),
 		image => 'html/images/genres.png',
@@ -253,6 +250,16 @@ sub handleFeed {
 			image => __PACKAGE__->_pluginDataFor('icon'),
 			url => \&selectAccount,
 		};
+	}
+
+	# Search opens the recent searches, unless the request comes with a text to search for
+	my $position = first { ($items->[$_]->{url} || '') eq \&getSearches } 0 .. $#$items;
+	if ( _hasSearchText($args->{params}) ) {
+		$items->[$position]->{type} = 'search';
+		$items->[$position]->{url}  = \&newSearch;
+	}
+	else {
+		$items->[$position]->{passthrough} = [{ position => $position }];
 	}
 
 	$cb->({ items => $items });
@@ -506,6 +513,126 @@ sub _objInfoMenu {
 	}
 
 	return $menu if $menu;
+}
+
+# e.g. "item_id:7 search:bingo", or "item_id:7_bingo.2" for what is below
+sub _hasSearchText {
+	my $params = shift || {};
+	my $itemId = $params->{item_id};
+
+	return unless defined $itemId;
+	return $itemId =~ /^\d+_/ || ($itemId =~ /^\d+$/ && defined $params->{search});
+}
+
+sub getSearches {
+	my ( $client, $cb, $args, $params ) = @_;
+
+	# Whether a text is new or a recent one, search for it with the item_id of Search
+	# itself. The position in this list would change with the next search. The web UI
+	# doesn't need this, and can't deal with an item_id here.
+	my $searchAction = sub {
+		my ($itemId, %params) = @_;
+		return $args->{isWeb} ? () : ( items => {
+			command     => [ 'tidal', 'items' ],
+			fixedParams => { menu => 'tidal', item_id => $itemId, %params },
+		} );
+	};
+
+	my $items = [{
+		name => cstring($client, 'PLUGIN_TIDAL_NEW_SEARCH'),
+		type => 'search',
+		url  => \&newSearch,
+		itemActions => {
+			$searchAction->( $params->{position}, search => '__TAGGEDINPUT__', cachesearch => 1 ),
+		},
+	}];
+
+	foreach my $search ( @{ $prefs->get('recentSearches') || [] } ) {
+		push @$items, {
+			name => $search,
+			type => 'link',
+			url  => sub {
+				my ($client, $cb) = @_;
+				$cb->({
+					items => searchMenu($client, { search => lc($search) })->{items}
+				});
+			},
+			itemActions => {
+				info => {
+					command     => [ 'tidal', 'recentsearches' ],
+					fixedParams => { deleteMenu => $search },
+				},
+				$searchAction->( $params->{position} . '_' . uri_escape_utf8($search, '^A-Za-z0-9') ),
+			},
+		};
+	}
+
+	$cb->({ items => $items });
+}
+
+sub newSearch {
+	my ( $client, $cb, $args ) = @_;
+
+	my $items = searchMenu($client, { search => lc($args->{search}) })->{items};
+
+	# Whoever asks for less than all items is looking for one of them, or is on
+	# the way to what is below, e.g. to refresh a row on Material's home screen.
+	addRecentSearch($args->{search}) if ($args->{quantity} || 0) > @$items;
+
+	$cb->({ items => $items });
+}
+
+sub addRecentSearch {
+	my $search = shift;
+
+	return unless defined $search && $search =~ /\S/;
+
+	# the most recent one comes first
+	my @searches = ( $search, grep { lc($_) ne lc($search) } @{ $prefs->get('recentSearches') || [] } );
+	splice(@searches, MAX_RECENT_SEARCHES) if @searches > MAX_RECENT_SEARCHES;
+
+	$prefs->set('recentSearches', \@searches);
+}
+
+sub recentSearchesCLI {
+	my $request = shift;
+	my $client = $request->client;
+
+	if ( defined(my $search = $request->getParam('deleteMenu')) ) {
+		my $items = [{
+			text => cstring($client, 'DELETE') . cstring($client, 'COLON') . ' "' . $search . '"',
+			actions => {
+				go => {
+					player => 0,
+					cmd    => [ 'tidal', 'recentsearches' ],
+					params => { delete => $search },
+				},
+			},
+			nextWindow => 'parent',
+		},{
+			text => cstring($client, 'PLUGIN_TIDAL_CLEAR_SEARCH_HISTORY'),
+			actions => {
+				go => {
+					player => 0,
+					cmd    => [ 'tidal', 'recentsearches' ],
+					params => { deleteAll => 1 },
+				},
+			},
+			nextWindow => 'parent',
+		}];
+
+		$request->addResult('offset', 0);
+		$request->addResult('count', scalar @$items);
+		$request->addResult('item_loop', $items);
+	}
+	elsif ( $request->getParam('deleteAll') ) {
+		$prefs->set('recentSearches', []);
+	}
+	elsif ( defined($search = $request->getParam('delete')) ) {
+		$prefs->set('recentSearches', [ grep { $_ ne $search } @{ $prefs->get('recentSearches') || [] } ]);
+	}
+
+	$request->setStatusDone;
 }
 
 sub searchMenu {
