@@ -60,18 +60,27 @@ sub _handleRequest {
 	my ($httpClient, $response) = @_;
 
 	my ($uuid, $file) = $response->request->uri->path =~ m{\Q${\PATH}\E([0-9a-f-]+)/([^/]+)$}i;
-	return _notFound($httpClient, $response) unless $uuid && $file;
+
+	# there is never a body, and keep-alive connections need to know
+	$response->content_length(0);
+
+	if (!$uuid) {
+		$response->code(RC_NOT_FOUND);
+		return Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \'');
+	}
 
 	_currentImage($uuid, sub {
 		my $image = shift;
 
-		if ($image) {
-			# keep the resizing spec (image_300x300_f.jpg) for the image proxy
-			_redirect($httpClient, $response, '/imageproxy/' . uri_escape_utf8($image) . "/$file", REDIRECT_TTL);
-		}
-		else {
-			_redirect($httpClient, $response, FALLBACK_IMAGE, FALLBACK_TTL);
-		}
+		# keep the resizing spec (image_300x300_f.jpg) for the image proxy
+		my ($location, $ttl) = $image
+			? ('/imageproxy/' . uri_escape_utf8($image) . "/$file", REDIRECT_TTL)
+			: (FALLBACK_IMAGE, FALLBACK_TTL);
+
+		$response->code(RC_MOVED_TEMPORARILY);
+		$response->header('Location' => $location);
+		$response->header('Cache-Control' => "max-age=$ttl");
+		Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \'');
 	});
 }
 
@@ -101,30 +110,6 @@ sub _currentImage {
 sub _remember {
 	my ($uuid, $image) = @_;
 	$cache->set(_cacheKey($uuid), { image => $image, time => time() }, IMAGE_TTL);
-}
-
-sub _redirect {
-	my ($httpClient, $response, $location, $ttl) = @_;
-
-	$response->code(RC_MOVED_TEMPORARILY);
-	$response->header('Location' => $location);
-	$response->header('Cache-Control' => "max-age=$ttl");
-	_respond($httpClient, $response, '');
-}
-
-sub _notFound {
-	my ($httpClient, $response) = @_;
-
-	$response->code(RC_NOT_FOUND);
-	_respond($httpClient, $response, 'Not found');
-}
-
-sub _respond {
-	my ($httpClient, $response, $body) = @_;
-
-	$response->content_type('text/plain');
-	$response->content_length(length $body);
-	Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \$body);
 }
 
 sub _cacheKey { 'tidal_playlist_picture_' . $_[0] }
