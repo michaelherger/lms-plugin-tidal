@@ -529,10 +529,10 @@ sub getSearches {
 
 	# Whether a text is new or a recent one, search for it with the item_id of Search
 	# itself. The position in this list would change with the next search. The web UI
-	# doesn't need this, and can't deal with an item_id here.
+	# and players with a text display can't deal with an item_id here.
 	my $searchAction = sub {
 		my ($itemId, %params) = @_;
-		return $args->{isWeb} ? () : ( items => {
+		return $args->{isWeb} || $args->{isButton} ? () : ( items => {
 			command     => [ 'tidal', 'items' ],
 			fixedParams => { menu => 'tidal', item_id => $itemId, %params },
 		} );
@@ -552,7 +552,11 @@ sub getSearches {
 			name => $search,
 			type => 'link',
 			url  => sub {
-				my ($client, $cb) = @_;
+				my ($client, $cb, $args) = @_;
+
+				# players with a text display get here only when the search is opened
+				addRecentSearch($search) if $args->{isButton};
+
 				$cb->({
 					items => searchMenu($client, { search => lc($search) })->{items}
 				});
@@ -577,7 +581,9 @@ sub newSearch {
 
 	# Whoever asks for less than all items is looking for one of them, or is on
 	# the way to what is below, e.g. to refresh a row on Material's home screen.
-	addRecentSearch($args->{search}) if ($args->{quantity} || 0) > @$items;
+	# Players with a text display don't tell a quantity, but only ask when the
+	# search is opened.
+	addRecentSearch($args->{search}) if $args->{isButton} || ($args->{quantity} || 0) > @$items;
 
 	$cb->({ items => $items });
 }
