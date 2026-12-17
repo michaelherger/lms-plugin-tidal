@@ -8,8 +8,6 @@ Plugins::TIDAL::HomeExtraTIDAL->initPlugin();
 Plugins::TIDAL::HomeExtraHome->initPlugin();
 Plugins::TIDAL::HomeExtraMix->initPlugin();
 Plugins::TIDAL::HomeExtraMoods->initPlugin();
-Plugins::TIDAL::HomeExtraNewAlbums->initPlugin();
-Plugins::TIDAL::HomeExtraRecommendedAlbums->initPlugin();
 
 1;
 
@@ -145,38 +143,6 @@ sub initPlugin {
 	$class->SUPER::initPlugin(
 		title => 'PLUGIN_TIDAL_MOODS',
 		tag => 'moods'
-	);
-}
-
-1;
-
-
-package Plugins::TIDAL::HomeExtraNewAlbums;
-
-use base qw(Plugins::TIDAL::HomeExtraBase);
-
-sub initPlugin {
-	my ($class, %args) = @_;
-
-	$class->SUPER::initPlugin(
-		title => 'PLUGIN_TIDAL_NEW_ALBUMS',
-		tag => 'new_albums'
-	);
-}
-
-1;
-
-
-package Plugins::TIDAL::HomeExtraRecommendedAlbums;
-
-use base qw(Plugins::TIDAL::HomeExtraBase);
-
-sub initPlugin {
-	my ($class, %args) = @_;
-
-	$class->SUPER::initPlugin(
-		title => 'PLUGIN_TIDAL_RECOMMENDED_ALBUMS',
-		tag => 'recommended_albums'
 	);
 }
 
