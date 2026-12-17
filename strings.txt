@@ -200,18 +200,6 @@ PLUGIN_TIDAL_MOODS
 	IT	Moods
 	NL	Stemmingen
 
-PLUGIN_TIDAL_NEW_ALBUMS
-	DE	Neue Alben
-	EN	New Albums
-	FR	Nouveaux albums
-	NL	Nieuwe albums
-
-PLUGIN_TIDAL_RECOMMENDED_ALBUMS
-	DE	Empfohlene Alben
-	EN	Recommended Albums
-	FR	Albums recommandés
-	NL	Aanbevolen albums
-
 PLUGIN_TIDAL_FEATURES
 	DA	Udvalgte
 	EN	Featured
