@@ -618,17 +618,7 @@ sub _menuAlbumInfo {
 		my $base = _menuBase($api->client, 'album', $id, $params);
 		push @$items, @$base if @$base;
 
-		push @$items, ( {
-			type => 'playlist',
-			name =>  $album->{artist}->{name} || $album->{artists}->[0]->{name},,
-			label => 'ARTIST',
-			itemActions => {
-				items => {
-					command     => ['tidal_browse', 'items'],
-					fixedParams => { type => 'artist', id => $album->{artist}->{id} },
-				},
-			},
-		}, {
+		push @$items, ( _artistItems($album), {
 			type => 'text',
 			name => $album->{numberOfTracks} || 0,
 			label => 'TRACK_NUMBER',
