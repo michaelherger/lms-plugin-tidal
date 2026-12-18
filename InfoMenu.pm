@@ -45,7 +45,7 @@ sub menuInfoWeb {
 	my $id = $request->getParam('id');
 
 	$request->addParam('_index', 0);
-	$request->addParam('_quantity', 10);
+	$request->addParam('_quantity', 200);
 
 	# we can't get the response live, we must be called back by cliQuery to
 	# call it back ourselves
@@ -515,18 +515,7 @@ sub _menuTrackInfo {
 				fixedParams => { type => 'album', id => $track->{album_id} },
 			},
 		},
-	}, {
-		type => 'link',
-		name =>  $track->{artist}->{name},
-		label => 'ARTIST',
-		image => _artistImage($track->{artist}),
-		itemActions => {
-			items => {
-				command     => ['tidal_browse', 'items'],
-				fixedParams => { type => 'artist', id => $track->{artist}->{id} },
-			},
-		},
-	}, {
+	}, _artistItems($track), {
 		name => cstring($api->client, 'PLUGIN_TIDAL_TRACK_MIX'),
 		type => 'playlist',
 		url => \&Plugins::TIDAL::Plugin::getTrackRadio,
@@ -561,6 +550,27 @@ sub _menuTrackInfo {
 	} );
 
 	$cb->($track->{cover}, $track);
+}
+
+# An entry for each artist of a track or an album
+sub _artistItems {
+	my $item = shift;
+
+	my @artists = @{ $item->{artists} || [] };
+	@artists = ($item->{artist} || ()) unless @artists;
+
+	return map { {
+		type => 'link',
+		name => $_->{name},
+		label => 'ARTIST',
+		image => _artistImage($_),
+		itemActions => {
+			items => {
+				command     => ['tidal_browse', 'items'],
+				fixedParams => { type => 'artist', id => $_->{id} },
+			},
+		},
+	} } @artists;
 }
 
 # The artist we get with a track doesn't always have the picture. Don't wait for it, but use a URL that is only looked up
