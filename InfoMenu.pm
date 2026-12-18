@@ -13,7 +13,7 @@ use Plugins::TIDAL::Plugin;
 my $log = logger('plugin.tidal');
 my $prefs = preferences('plugin.tidal');
 
-# see note on memorizing feeds for different dispatches
+# the feeds of menuAction, see there
 my %rootFeeds;
 tie %rootFeeds, 'Tie::Cache::LRU', 64;
 
@@ -231,6 +231,9 @@ sub menuAction {
 		my $action = $request->getParam('action');
 		main::INFOLOG && $log->is_info && $log->info("JSON RPC query items with action $action");
 
+		# this key will prefix each action's hierarchy that JSON will sent us which
+		# allows us to find back our root feed. During drill-down, that prefix is
+		# removed and XMLBrowser descends the feed.
 		# we assume that only one controller wants to use a client at the same time
 		my $key = $request->client->id =~ s/://gr;
 		$request->addParam('item_id', $key);
@@ -271,9 +274,6 @@ sub menuAction {
 sub menuBrowse {
 	my $request = shift;
 
-	my $client = $request->client;
-
-	my $itemId = $request->getParam('item_id');
 	my $type = $request->getParam('type');
 	my $id = $request->getParam('id');
 
@@ -281,63 +281,39 @@ sub menuBrowse {
 	# TODO: why do we need to set that
 	$request->addParam('_quantity', 200);
 
-	main::INFOLOG && $log->is_info && $log->info("Browsing for item_id:$itemId or type:$type:$id");
-
-	# if we are descending, no need to search, just get our root
-	if ( defined $itemId ) {
-		my ($key) = $itemId =~ /([^\.]+)/;
-		if (my $cached = ${$rootFeeds{$key} || \''}) {
-			main::INFOLOG && $log->is_info && $log->info("re-drilling using cache key: $key");
-			Slim::Control::XMLBrowser::cliQuery('tidal_browse', $cached, $request);
-			return;
-		}
-	}
-
-	# this key will prefix each action's hierarchy that JSON will sent us which
-	# allows us to find back our root feed. During drill-down, that prefix is
-	# removed and XMLBrowser descends the feed.
-	# ideally, we would like to not have to do that but that means we leave some
-	# breadcrums *before* we arrive here, in the _renderXXX family but I don't
-	# know how so we have to build our own "fake" dispatch just for that
-	# we only need to do that when we have to redescend further that hierarchy,
-	# not when it's one shot and we assume that only one controller wants to use
-	# a client at the same time
-	my $key = $client->id =~ s/://gr;
-	$request->addParam('item_id', $key);
+	main::INFOLOG && $log->is_info && $log->info("Browsing for $type:$id");
 
 	Slim::Control::XMLBrowser::cliQuery('tidal_browse', sub {
 		my ($client, $cb, $args) = @_;
 
+		# XMLBrowser adds 'query' to the actions of all items below. So these come back
+		# with the type and id, and we return the same feed again for it to descend.
+		my $cbWithQuery = sub {
+			my $feed = shift;
+			$feed->{query} = { type => $type, id => $id };
+			$cb->($feed);
+		};
+
 		if ( $type eq 'album' ) {
 
-			Plugins::TIDAL::Plugin::getAlbum($client, sub {
-				my $feed = $_[0];
-				$rootFeeds{$key} = \$feed;
-				$cb->($feed);
-			}, $args, { id => $id } );
+			Plugins::TIDAL::Plugin::getAlbum($client, $cbWithQuery, $args, { id => $id } );
 
 		} elsif ( $type eq 'artist' ) {
 
 			Plugins::TIDAL::Plugin::getAPIHandler($client)->getArtist(sub {
-				my $feed = Plugins::TIDAL::Plugin::_renderItem( $client, $_[0] ) if $_[0];
-				$rootFeeds{$key} = \$feed;
-				# no need to add any action, the root 'tidal_browse' is memorized and cliQuery
-				# will provide us with item_id hierarchy. All we need is to know where our root
-				# by prefixing item_id with a min 8-digits length hex string
-				$cb->($feed);
+				$cbWithQuery->( Plugins::TIDAL::Plugin::_renderItem( $client, $_[0] ) );
 			}, $id );
 
 		} elsif ( $type eq 'playlist' ) {
 
 			Plugins::TIDAL::Plugin::getAPIHandler($client)->playlist(sub {
 				my $items = [ map { Plugins::TIDAL::Plugin::_renderItem( $client, $_) } @{$_[0]} ] if $_[0];
-				# don't memorize the feed as we won't redescend into it (maybe we'll use 'M' again)
 				$cb->( { items => $items } );
 			}, $id );
 
 		} elsif ( $type eq 'track' ) {
 
-			# track must be in cache, no memorizing
+			# track must be in cache
 			my $cache = Slim::Utils::Cache->new;
 			my $track = Plugins::TIDAL::Plugin::_renderItem( $client, $cache->get('tidal_meta_' . $id), { addArtistToTitle => 1 } );
 			$cb->( { items => [ $track ] } );
@@ -345,11 +321,7 @@ sub menuBrowse {
 		} elsif ( $type eq 'track_mix' ) {
 
 			Plugins::TIDAL::Plugin::getAPIHandler($client)->trackRadio(sub {
-				my $feed = { };
-				$feed->{items} = [ map { Plugins::TIDAL::Plugin::_renderItem( $client, $_) } @{$_[0]} ] if $_[0];
-				# memorize feed as we will drill-down again
-				$rootFeeds{$key} = \$feed;
-				$cb->($feed);
+				$cbWithQuery->( { items => [ map { Plugins::TIDAL::Plugin::_renderItem( $client, $_) } @{$_[0]} ] } );
 			}, $id);
 =comment
 		} elsif ( $type eq 'podcast' ) {
