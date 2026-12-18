@@ -480,12 +480,27 @@ sub _menuTrackInfo {
 	}
 
 	push @$items, ( {
-		type => 'link',
+		type => 'playlist',
 		name =>  $track->{album},
 		label => 'ALBUM',
+		favorites_url => 'tidal://album:' . $track->{album_id},
+		favorites_title => $track->{album} . ' - ' . $track->{artist}->{name},
+		favorites_type => 'playlist',
 		itemActions => {
 			items => {
 				command     => ['tidal_browse', 'items'],
+				fixedParams => { type => 'album', id => $track->{album_id} },
+			},
+			play => {
+				command     => ['tidal_browse', 'playlist', 'load'],
+				fixedParams => { type => 'album', id => $track->{album_id} },
+			},
+			add => {
+				command     => ['tidal_browse', 'playlist', 'add'],
+				fixedParams => { type => 'album', id => $track->{album_id} },
+			},
+			insert => {
+				command     => ['tidal_browse', 'playlist', 'insert'],
 				fixedParams => { type => 'album', id => $track->{album_id} },
 			},
 		},
