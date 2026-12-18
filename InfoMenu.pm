@@ -23,7 +23,7 @@ sub init {
 	Slim::Control::Request::addDispatch( [ 'tidal_info', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuInfoWeb ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuAction ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', '_action' ],	[ 1, 1, 1, \&menuAction ]	);
-	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'items' ],	[ 1, 1, 1, \&menuBrowse ]	);
+	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuBrowse ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'playlist', '_method' ],	[ 1, 1, 1, \&menuBrowse ]	);
 }
 
@@ -274,17 +274,14 @@ sub menuAction {
 sub menuBrowse {
 	my $request = shift;
 
-	my $type = $request->getParam('type');
-	my $id = $request->getParam('id');
-
-	$request->addParam('_index', 0);
-	# TODO: why do we need to set that
-	$request->addParam('_quantity', 200);
-
-	main::INFOLOG && $log->is_info && $log->info("Browsing for $type:$id");
-
 	Slim::Control::XMLBrowser::cliQuery('tidal_browse', sub {
 		my ($client, $cb, $args) = @_;
+
+		# don't read these from the request before cliQuery has: if a client sends no
+		# range, they are in _index and _quantity
+		my ($type, $id) = @{$args->{params}}{qw(type id)};
+
+		main::INFOLOG && $log->is_info && $log->info("Browsing for $type:$id");
 
 		# XMLBrowser adds 'query' to the actions of all items below. So these come back
 		# with the type and id, and we return the same feed again for it to descend.
