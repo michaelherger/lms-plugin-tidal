@@ -181,10 +181,6 @@ sub handleFeed {
 		elsif ($menu eq 'home_heroes_moods') {
 			return getMoods( $client, $cb );
 		}
-		elsif ($menu =~ /^home_heroes_(new|recommended)_albums$/) {
-			# a list of Featured, e.g. Featured > Recommended > Albums
-			return getFeaturedItem( $client, $cb, $args, { path => $1, type => 'albums' } );
-		}
 	}
 
 	my $items = [{
