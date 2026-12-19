@@ -175,6 +175,14 @@ PLUGIN_TIDAL_SIMILAR_ARTISTS
 	HU	Hasonló előadók
 	NL	Vergelijkbare Artiesten
 
+PLUGIN_TIDAL_BIOGRAPHY
+	DA	Biografi
+	DE	Biographie
+	EN	Biography
+	FR	Biographie
+	HU	Életrajz
+	NL	Biografie
+
 PLUGIN_TIDAL_TRACK_MIX
 	CS	Mix skladeb
 	DA	Miks baseret på tilfældige numre

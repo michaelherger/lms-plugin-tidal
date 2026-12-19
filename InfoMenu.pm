@@ -3,6 +3,8 @@ package Plugins::TIDAL::InfoMenu;
 use strict;
 use Tie::Cache::LRU;
 
+use Async::Util;
+
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 use Slim::Utils::Strings qw(cstring);
@@ -314,17 +316,25 @@ sub menuBrowse {
 				my $feed = $_[0];
 				$rootFeeds{$key} = \$feed;
 				$cb->($feed);
-			}, $args, { id => $id } );
+			}, $args, {
+				id => $id,
+				# the album's page shows its review; play/add/insert want the tracks only
+				withReview => !$request->isCommand([['tidal_browse'], ['playlist']]),
+			} );
 
 		} elsif ( $type eq 'artist' ) {
 
 			Plugins::TIDAL::Plugin::getAPIHandler($client)->getArtist(sub {
 				my $feed = Plugins::TIDAL::Plugin::_renderItem( $client, $_[0] ) if $_[0];
-				$rootFeeds{$key} = \$feed;
-				# no need to add any action, the root 'tidal_browse' is memorized and cliQuery
-				# will provide us with item_id hierarchy. All we need is to know where our root
-				# by prefixing item_id with a min 8-digits length hex string
-				$cb->($feed);
+				# the artist's menu is a page of its own (with its Biography): open it in place
+				Plugins::TIDAL::Plugin::_artistWithMenu($client, $feed, sub {
+					$feed = shift;
+					$rootFeeds{$key} = \$feed;
+					# no need to add any action, the root 'tidal_browse' is memorized and cliQuery
+					# will provide us with item_id hierarchy. All we need is to know where our root
+					# by prefixing item_id with a min 8-digits length hex string
+					$cb->($feed);
+				});
 			}, $id );
 
 		} elsif ( $type eq 'playlist' ) {
@@ -541,46 +551,68 @@ sub _menuAlbumInfo {
 
 	my $id = $params->{id};
 
-	$api->album( sub {
-		my $album = shift;
+	Async::Util::achain(
+		steps => [
+			sub {
+				my (undef, $acb) = @_;
 
-		# play/add/add_next options except for skins that don't want it
-		my $base = _menuBase($api->client, 'album', $id, $params);
-		push @$items, @$base if @$base;
+				$api->album( sub {
+					my $album = shift;
 
-		push @$items, ( {
-			type => 'playlist',
-			name =>  $album->{artist}->{name} || $album->{artists}->[0]->{name},,
-			label => 'ARTIST',
-			itemActions => {
-				items => {
-					command     => ['tidal_browse', 'items'],
-					fixedParams => { type => 'artist', id => $album->{artist}->{id} },
-				},
+				# play/add/add_next options except for skins that don't want it
+				my $base = _menuBase($api->client, 'album', $id, $params);
+				push @$items, @$base if @$base;
+
+				push @$items, ( {
+					type => 'playlist',
+					name =>  $album->{artist}->{name} || $album->{artists}->[0]->{name},,
+					label => 'ARTIST',
+					itemActions => {
+						items => {
+							command     => ['tidal_browse', 'items'],
+							fixedParams => { type => 'artist', id => $album->{artist}->{id} },
+						},
+					},
+				}, {
+					type => 'text',
+					name => $album->{numberOfTracks} || 0,
+					label => 'TRACK_NUMBER',
+				}, {
+					type => 'text',
+					name => substr($album->{releaseDate}, 0, 4),
+					label => 'YEAR',
+				}, {
+					type => 'text',
+					name => sprintf('%s:%02s', int($album->{duration} / 60), $album->{duration} % 60),
+					label => 'LENGTH',
+				}, {
+					type  => 'text',
+					name  => $album->{url},
+					label => 'URL',
+					parseURLs => 1
+				} );
+
+					$acb->($album);
+				}, $id );
 			},
-		}, {
-			type => 'text',
-			name => $album->{numberOfTracks} || 0,
-			label => 'TRACK_NUMBER',
-		}, {
-			type => 'text',
-			name => substr($album->{releaseDate}, 0, 4),
-			label => 'YEAR',
-		}, {
-			type => 'text',
-			name => sprintf('%s:%02s', int($album->{duration} / 60), $album->{duration} % 60),
-			label => 'LENGTH',
-		}, {
-			type  => 'text',
-			name  => $album->{url},
-			label => 'URL',
-			parseURLs => 1
-		} );
+			# the album's review, shown after the album's facts when TIDAL has one
+			sub {
+				my ($album, $acb) = @_;
 
-		my $icon = Plugins::TIDAL::API->getImageUrl($album, 'usePlaceholder');
-		$cb->($icon, $album);
+				$api->albumReview( sub {
+					my $review = Plugins::TIDAL::Plugin::_stripMarkup(shift);
+					push @$items, Plugins::TIDAL::Plugin::_textItem($api->client, 'DESCRIPTION', $review) if $review;
+					$acb->($album);
+				}, $id );
+			},
+		],
+		cb => sub {
+			my ($album) = @_;
 
-	}, $id );
+			my $icon = Plugins::TIDAL::API->getImageUrl($album, 'usePlaceholder');
+			$cb->($icon, $album);
+		}
+	);
 }
 
 sub _menuArtistInfo {
