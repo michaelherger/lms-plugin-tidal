@@ -1,14 +1,19 @@
 package Plugins::TIDAL::InfoMenu;
 
 use strict;
+use File::Spec::Functions qw(catfile);
 use Tie::Cache::LRU;
 
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
 use Slim::Utils::Strings qw(cstring);
+use Slim::Web::ImageProxy;
 
 use Plugins::TIDAL::API::Async;
 use Plugins::TIDAL::Plugin;
+
+# not a real address, see _artistImage
+use constant ARTIST_IMAGE_URL => 'https://tidal.com/artist-image/';
 
 my $log = logger('plugin.tidal');
 my $prefs = preferences('plugin.tidal');
@@ -25,6 +30,11 @@ sub init {
 	Slim::Control::Request::addDispatch( [ 'tidal_action', '_action' ],	[ 1, 1, 1, \&menuAction ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'items' ],	[ 1, 1, 1, \&menuBrowse ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'playlist', '_method' ],	[ 1, 1, 1, \&menuBrowse ]	);
+
+	Slim::Web::ImageProxy->registerHandler(
+		match => qr/^\Q${\ARTIST_IMAGE_URL}\E\d+\.jpg$/,
+		func  => \&_findArtistImage,
+	);
 }
 
 sub menuInfoWeb {
@@ -35,7 +45,7 @@ sub menuInfoWeb {
 	my $id = $request->getParam('id');
 
 	$request->addParam('_index', 0);
-	$request->addParam('_quantity', 10);
+	$request->addParam('_quantity', 200);
 
 	# we can't get the response live, we must be called back by cliQuery to
 	# call it back ourselves
@@ -480,26 +490,32 @@ sub _menuTrackInfo {
 	}
 
 	push @$items, ( {
-		type => 'link',
+		type => 'playlist',
 		name =>  $track->{album},
 		label => 'ALBUM',
+		image => $track->{cover},
+		favorites_url => 'tidal://album:' . $track->{album_id},
+		favorites_title => $track->{album} . ' - ' . $track->{artist}->{name},
+		favorites_type => 'playlist',
 		itemActions => {
 			items => {
 				command     => ['tidal_browse', 'items'],
 				fixedParams => { type => 'album', id => $track->{album_id} },
 			},
-		},
-	}, {
-		type => 'link',
-		name =>  $track->{artist}->{name},
-		label => 'ARTIST',
-		itemActions => {
-			items => {
-				command     => ['tidal_browse', 'items'],
-				fixedParams => { type => 'artist', id => $track->{artist}->{id} },
+			play => {
+				command     => ['tidal_browse', 'playlist', 'load'],
+				fixedParams => { type => 'album', id => $track->{album_id} },
+			},
+			add => {
+				command     => ['tidal_browse', 'playlist', 'add'],
+				fixedParams => { type => 'album', id => $track->{album_id} },
+			},
+			insert => {
+				command     => ['tidal_browse', 'playlist', 'insert'],
+				fixedParams => { type => 'album', id => $track->{album_id} },
 			},
 		},
-	}, {
+	}, _artistItems($track), {
 		name => cstring($api->client, 'PLUGIN_TIDAL_TRACK_MIX'),
 		type => 'playlist',
 		url => \&Plugins::TIDAL::Plugin::getTrackRadio,
@@ -536,6 +552,60 @@ sub _menuTrackInfo {
 	$cb->($track->{cover}, $track);
 }
 
+# An entry for each artist of a track or an album
+sub _artistItems {
+	my $item = shift;
+
+	my @artists = @{ $item->{artists} || [] };
+	@artists = ($item->{artist} || ()) unless @artists;
+
+	return map { {
+		type => 'link',
+		name => $_->{name},
+		label => 'ARTIST',
+		image => _artistImage($_),
+		itemActions => {
+			items => {
+				command     => ['tidal_browse', 'items'],
+				fixedParams => { type => 'artist', id => $_->{id} },
+			},
+		},
+	} } @artists;
+}
+
+# The artist we get with a track doesn't always have the picture. Don't wait for it, but use a URL that is only looked up
+# once the image is requested.
+sub _artistImage {
+	my $artist = shift;
+
+	return ARTIST_IMAGE_URL . $artist->{id} . '.jpg' if $artist->{id} && !$artist->{picture};
+
+	return Plugins::TIDAL::API->getImageUrl({ picture => $artist->{picture} }, 'usePlaceholder', 'artist');
+}
+
+# Called by the image proxy, which continues with the URL that we pass to $cb
+sub _findArtistImage {
+	my ($url, $spec, $cb) = @_;
+
+	my ($id) = $url =~ /(\d+)\.jpg$/;
+
+	Plugins::TIDAL::Plugin::getAPIHandler()->getArtist( sub {
+		my $artist = shift;
+
+		# the image is kept for long, so no placeholder if we only failed to ask
+		return $cb->() unless $artist->{id};
+
+		$cb->( Plugins::TIDAL::API->getImageUrl({ picture => $artist->{picture} }, undef, 'artist') || _placeholderImage() );
+	}, $id );
+
+	return;
+}
+
+sub _placeholderImage {
+	my $class = 'Plugins::TIDAL::Plugin';
+	return Slim::Utils::Misc::fileURLFromPath( catfile($class->_pluginDataFor('basedir'), 'HTML', 'EN', $class->_pluginDataFor('icon')) );
+}
+
 sub _menuAlbumInfo {
 	my ($api, $items, $cb, $params) = @_;
 
@@ -548,17 +618,7 @@ sub _menuAlbumInfo {
 		my $base = _menuBase($api->client, 'album', $id, $params);
 		push @$items, @$base if @$base;
 
-		push @$items, ( {
-			type => 'playlist',
-			name =>  $album->{artist}->{name} || $album->{artists}->[0]->{name},,
-			label => 'ARTIST',
-			itemActions => {
-				items => {
-					command     => ['tidal_browse', 'items'],
-					fixedParams => { type => 'artist', id => $album->{artist}->{id} },
-				},
-			},
-		}, {
+		push @$items, ( _artistItems($album), {
 			type => 'text',
 			name => $album->{numberOfTracks} || 0,
 			label => 'TRACK_NUMBER',
