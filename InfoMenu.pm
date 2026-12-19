@@ -12,9 +12,6 @@ use Slim::Web::ImageProxy;
 use Plugins::TIDAL::API::Async;
 use Plugins::TIDAL::Plugin;
 
-# not a real address, see _artistImage
-use constant ARTIST_IMAGE_URL => 'https://tidal.com/artist-image/';
-
 my $log = logger('plugin.tidal');
 my $prefs = preferences('plugin.tidal');
 
@@ -32,7 +29,7 @@ sub init {
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'playlist', '_method' ],	[ 1, 1, 1, \&menuBrowse ]	);
 
 	Slim::Web::ImageProxy->registerHandler(
-		match => qr/^\Q${\ARTIST_IMAGE_URL}\E\d+\.jpg$/,
+		match => qr{^tidal/artist/\d+$},
 		func  => \&_findArtistImage,
 	);
 }
@@ -578,7 +575,7 @@ sub _artistItems {
 sub _artistImage {
 	my $artist = shift;
 
-	return ARTIST_IMAGE_URL . $artist->{id} . '.jpg' if $artist->{id} && !$artist->{picture};
+	return "/imageproxy/tidal/artist/$artist->{id}/image.jpg" if $artist->{id} && !$artist->{picture};
 
 	return Plugins::TIDAL::API->getImageUrl({ picture => $artist->{picture} }, 'usePlaceholder', 'artist');
 }
@@ -587,7 +584,7 @@ sub _artistImage {
 sub _findArtistImage {
 	my ($url, $spec, $cb) = @_;
 
-	my ($id) = $url =~ /(\d+)\.jpg$/;
+	my ($id) = $url =~ m{/(\d+)$};
 
 	Plugins::TIDAL::Plugin::getAPIHandler()->getArtist( sub {
 		my $artist = shift;
