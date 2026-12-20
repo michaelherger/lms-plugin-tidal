@@ -9,7 +9,7 @@ use base qw(Slim::Plugin::OPMLBased);
 
 use Slim::Utils::Log;
 use Slim::Utils::Prefs;
-use Slim::Utils::Strings qw(cstring);
+use Slim::Utils::Strings qw(cstring string);
 
 use Plugins::TIDAL::API::Async;
 use Plugins::TIDAL::API::Auth;
@@ -112,6 +112,25 @@ sub postinitPlugin {
 			require Plugins::TIDAL::HomeExtras;
 		};
 		$log->error("Could not load TIDAL Home Extras: $@") if $@;
+	}
+
+	# "Like" or "Unlike" in the menus of TIDAL tracks in the queue and now-playing.
+	# Versions of Material without customActionFeatures() would show "Like" for
+	# every track, whether it's from TIDAL or not.
+	if ( Slim::Utils::PluginManager->isEnabled('Plugins::MaterialSkin::Plugin') && Plugins::MaterialSkin::Plugin->can('customActionFeatures') ) {
+		Plugins::MaterialSkin::Plugin::registerCustomAction($_, {
+			title      => string('PLUGIN_TIDAL_LIKE'),
+			icon       => 'favorite_border',
+			filter     => 'tidal://',
+			state      => ['tidal_action', 'state', 'url:$URL'],
+			lmscommand => ['tidal_action', 'add', 'type:track', 'url:$URL'],
+			# replaces the above if the state is "active"
+			active     => {
+				title      => string('PLUGIN_TIDAL_UNLIKE'),
+				icon       => 'favorite',
+				lmscommand => ['tidal_action', 'remove', 'type:track', 'url:$URL'],
+			},
+		}) foreach ('queue-track', 'track');
 	}
 
 	if ( Slim::Utils::PluginManager->isEnabled('Slim::Plugin::OnlineLibrary::Plugin') ) {

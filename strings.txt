@@ -336,6 +336,18 @@ PLUGIN_TIDAL_REMOVE_FROM_FAVORITES
 	HU	Eltávolítás a TIDAL kedvencei közül
 	NL	Verwijder van TIDAL favorieten
 
+PLUGIN_TIDAL_LIKE
+	DE	Auf TIDAL liken
+	EN	Like on TIDAL
+	FR	J'aime sur TIDAL
+	NL	Liken op TIDAL
+
+PLUGIN_TIDAL_UNLIKE
+	DE	Like auf TIDAL entfernen
+	EN	Unlike on TIDAL
+	FR	Retirer le j'aime sur TIDAL
+	NL	Niet meer liken op TIDAL
+
 PLUGIN_TIDAL_ADD_TO_PLAYLIST
 	DA	Tilføj til Tidal afspilningsliste
 	DE	Zu TIDAL Wiedergabeliste hinzufügen
