@@ -2,6 +2,7 @@ package Plugins::TIDAL::InfoMenu;
 
 use strict;
 use File::Spec::Functions qw(catfile);
+use POSIX qw(strftime);
 use Tie::Cache::LRU;
 
 use Slim::Utils::Log;
@@ -29,7 +30,7 @@ sub init {
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'playlist', '_method' ],	[ 1, 1, 1, \&menuBrowse ]	);
 
 	Slim::Web::ImageProxy->registerHandler(
-		match => qr{^tidal/artist/\d+$},
+		match => qr{^tidal/artist/\d+/\d+$},
 		func  => \&_findArtistImage,
 	);
 }
@@ -570,21 +571,21 @@ sub _artistItems {
 	} } @artists;
 }
 
-# The artist we get with a track doesn't always have the picture. Don't wait for it, but use a URL that is only looked up
-# once the image is requested.
+# The artist we get with a track or album has no picture at times, or an old one, as we keep tracks for months. So only
+# look it up once the image is requested. The image is kept for long: the day makes it a new one, and a new picture shows.
 sub _artistImage {
 	my $artist = shift;
 
-	return "/imageproxy/tidal/artist/$artist->{id}/image.jpg" if $artist->{id} && !$artist->{picture};
+	return "/imageproxy/tidal/artist/$artist->{id}/" . strftime('%Y%m%d', localtime) . '/image.jpg' if $artist->{id};
 
-	return Plugins::TIDAL::API->getImageUrl({ picture => $artist->{picture} }, 'usePlaceholder', 'artist');
+	return Plugins::TIDAL::API->getImageUrl({}, 'usePlaceholder');
 }
 
 # Called by the image proxy, which continues with the URL that we pass to $cb
 sub _findArtistImage {
 	my ($url, $spec, $cb) = @_;
 
-	my ($id) = $url =~ m{/(\d+)$};
+	my ($id) = $url =~ m{^tidal/artist/(\d+)};
 
 	# without an account we can't ask TIDAL
 	if (!Plugins::TIDAL::API->getSomeUserId()) {
