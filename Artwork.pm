@@ -1,8 +1,9 @@
 package Plugins::TIDAL::Artwork;
 
 # A favorite or pin keeps the URL it was saved with, but TIDAL replaces
-# playlist pictures and deletes the old ones. An artist listed on a track
-# or album may not have a picture until we ask for the artist itself.
+# playlist pictures and deletes the old ones. The artist that comes with a
+# track or album has no picture at times, or an old one, as we keep tracks
+# for months.
 #
 # Resolve both when the image is requested. Redirect to the image proxy
 # with the actual picture URL, so its long-lived cache is shared across
@@ -47,9 +48,9 @@ sub playlistUrl {
 sub artistUrl {
 	my ($class, $artist) = @_;
 
-	return "/plugins/TIDAL/artistimage/$artist->{id}/image.jpg" if $artist->{id} && !$artist->{picture};
+	return "/plugins/TIDAL/artistimage/$artist->{id}/image.jpg" if $artist->{id};
 
-	return Plugins::TIDAL::API->getImageUrl({ picture => $artist->{picture} }, 'usePlaceholder', 'artist');
+	return Plugins::TIDAL::API->getImageUrl({}, 'usePlaceholder');
 }
 
 sub _handleRequest {
