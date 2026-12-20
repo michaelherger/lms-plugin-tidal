@@ -586,6 +586,12 @@ sub _findArtistImage {
 
 	my ($id) = $url =~ m{/(\d+)$};
 
+	# without an account we can't ask TIDAL
+	if (!Plugins::TIDAL::API->getSomeUserId()) {
+		$cb->();
+		return;
+	}
+
 	Plugins::TIDAL::Plugin::getAPIHandler()->getArtist( sub {
 		my $artist = shift;
 
