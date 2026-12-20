@@ -531,6 +531,30 @@ sub getFavorites {
 	}
 }
 
+# The ids of all favorites, by type: { TRACK => [...], ALBUM => [...], ... }
+# TIDAL can't be asked about a single one. But it's just the ids, about 12 bytes
+# each, so keep them for a minute only: that's enough to open some menus in a
+# row, and changes made in other TIDAL apps are soon noticed.
+sub getFavoriteIds {
+	my ($self, $cb) = @_;
+
+	my $userId = $self->userId;
+	my $cacheKey = "tidal_fav_ids:$userId";
+
+	my $cached = $cache->get($cacheKey);
+	return $cb->($cached) if ref $cached;
+
+	$self->_get("/users/$userId/favorites/ids", sub {
+		my ($ids, $response) = @_;
+
+		# without a response we'd get nothing, or a hash with an error
+		return $cb->() unless $response;
+
+		$cache->set($cacheKey, $ids, 60);
+		$cb->($ids);
+	}, { _nocache => 1 });
+}
+
 sub getCollectionPlaylists {
 	my ($self, $cb, $refresh) = @_;
 
@@ -614,6 +638,11 @@ sub updateFavorite {
 	$self->updatedFavorites($type, 1);
 	$self->updatedPlaylists(1) if $type eq 'playlist';
 
+	my $done = sub {
+		$cache->remove("tidal_fav_ids:$userId");
+		$cb->();
+	};
+
 	if ($action eq 'add') {
 
 		my $params = {
@@ -624,14 +653,14 @@ sub updateFavorite {
 		my $headers = { 'Content-Type' => 'application/x-www-form-urlencoded' };
 
 		$self->_post("/users/$userId/favorites/$type",
-			sub { $cb->() },
+			$done,
 			$params,
 			$headers,
 		);
 	}
 	else {
 		$self->_delete("/users/$userId/favorites/$type/$id",
-			sub { $cb->() },
+			$done,
 		);
 	}
 }

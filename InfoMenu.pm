@@ -22,6 +22,7 @@ sub init {
 
 	Slim::Control::Request::addDispatch( [ 'tidal_info', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuInfoWeb ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuAction ]	);
+	Slim::Control::Request::addDispatch( [ 'tidal_action', 'state' ],	[ 1, 1, 1, \&favoriteState ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', '_action' ],	[ 1, 1, 1, \&menuAction ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'items' ],	[ 1, 1, 1, \&menuBrowse ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'playlist', '_method' ],	[ 1, 1, 1, \&menuBrowse ]	);
@@ -223,7 +224,10 @@ sub menuAction {
 	}
 
 	my $entity  = $request->getRequest(1);
-	my $id = $request->getParam('id');
+
+	# a skin knows the URL of a track that is playing, but not its id
+	my $url = $request->getParam('url');
+	my $id = $url ? Plugins::TIDAL::ProtocolHandler::getId($url) : $request->getParam('id');
 
 	# can be an action through a sub-feed (items) that needs to be displayed first,
 	# so we to be ready to re-drill, or can be a direct action
@@ -266,6 +270,24 @@ sub menuAction {
 			$api->updateFavorite( sub { }, $action, $type, $id );
 		}
 	}
+}
+
+# `tidal_action state url:<track url>` replies active:1 if the track is in the
+# favorites of the player's account, active:0 if it isn't, and no "active" if
+# TIDAL doesn't tell.
+sub favoriteState {
+	my $request = shift;
+
+	my $id = Plugins::TIDAL::ProtocolHandler::getId($request->getParam('url'));
+
+	$request->setStatusProcessing();
+
+	Plugins::TIDAL::Plugin::getAPIHandler($request->client)->getFavoriteIds( sub {
+		my $ids = shift;
+
+		$request->addResult('active', (grep { $_ == $id } @{$ids->{TRACK}}) ? 1 : 0) if $ids;
+		$request->setStatusDone();
+	} );
 }
 
 sub menuBrowse {
