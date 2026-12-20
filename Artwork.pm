@@ -1,22 +1,13 @@
-package Plugins::TIDAL::PlaylistImage;
+package Plugins::TIDAL::Artwork;
 
-# A playlist's picture under a URL that stays valid.
+# A favorite or pin keeps the URL it was saved with, but TIDAL replaces
+# playlist pictures and deletes the old ones. The artist that comes with a
+# track or album has no picture at times, or an old one, as we keep tracks
+# for months.
 #
-# TIDAL replaces the picture of its editorial playlists from time to time
-# and deletes the old image. A favorite or a pinned item keeps the image
-# URL it was created with, and ends up with a broken picture. Playlists
-# therefore get /plugins/TIDAL/playlistimage/<uuid>/image.jpg as their
-# image: it redirects to the image proxy URL of the playlist's current
-# picture.
-#
-# Favorites and pins are often the only place a playlist is seen, so a
-# picture older than an hour is checked with TIDAL when it is asked for.
-# If TIDAL does not answer, the last known picture is used, and without
-# one the default playlist icon: never a broken image.
-#
-# The leading slash matters: in app lists Material uses an icon that
-# starts with neither "/" nor "http" as it is, relative to its own page
-# (/material/plugins/...).
+# Resolve both when the image is requested. Redirect to the image proxy
+# with the actual picture URL, so its long-lived cache is shared across
+# menus and only gets a new entry when the picture changes.
 
 use strict;
 
@@ -26,65 +17,90 @@ use URI::Escape qw(uri_escape_utf8);
 use Slim::Utils::Cache;
 use Slim::Utils::Log;
 
-use constant PATH => 'plugins/TIDAL/playlistimage/';
-
 # how long the browser may reuse a redirect, when to check a picture with
 # TIDAL again, and how long to keep the last known one
 use constant REDIRECT_TTL => 3600;
 use constant REFRESH_AFTER => 3600;
 use constant IMAGE_TTL => 86400 * 30;
 
-use constant FALLBACK_IMAGE => '/html/images/playlists.png';
 use constant FALLBACK_TTL => 300;
 
 my $log = logger('plugin.tidal');
 my $cache = Slim::Utils::Cache->new;
 
 sub init {
-	Slim::Web::Pages->addRawFunction(qr{^/\Q${\PATH}\E}, \&_handleRequest);
+	Slim::Web::Pages->addRawFunction(qr{^/plugins/TIDAL/(?:playlist|artist)image/}, \&_handleRequest);
 }
 
-# The stable image URL for a playlist, remembering its current picture.
-sub url {
-	my ($class, $playlist, $currentImage) = @_;
+# Material needs a leading slash for local images in app lists.
+sub playlistUrl {
+	my ($class, $playlist) = @_;
 
+	my $currentImage = Plugins::TIDAL::API->getImageUrl($playlist);
 	my $uuid = $playlist->{uuid};
 	return $currentImage unless $uuid && $currentImage && $currentImage =~ /^https?:/;
 
 	_remember($uuid, $currentImage);
 
-	return '/' . PATH . "$uuid/image.jpg";
+	return "/plugins/TIDAL/playlistimage/$uuid/image.jpg";
+}
+
+sub artistUrl {
+	my ($class, $artist) = @_;
+
+	return "/plugins/TIDAL/artistimage/$artist->{id}/image.jpg" if $artist->{id};
+
+	return Plugins::TIDAL::API->getImageUrl({}, 'usePlaceholder');
 }
 
 sub _handleRequest {
 	my ($httpClient, $response) = @_;
 
-	my ($uuid, $file) = $response->request->uri->path =~ m{\Q${\PATH}\E([0-9a-f-]+)/([^/]+)$}i;
+	my ($uuid, $artistId, $file) = $response->request->uri->path =~ m{
+		^/plugins/TIDAL/
+		(?: playlistimage/([0-9a-f-]+) | artistimage/(\d+) )
+		/([^/]+)$
+	}ix;
 
 	# there is never a body, and keep-alive connections need to know
 	$response->content_length(0);
 
-	if (!$uuid) {
+	if (!$uuid && !$artistId) {
 		$response->code(RC_NOT_FOUND);
 		return Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \'');
 	}
 
-	_currentImage($uuid, sub {
+	my $redirect = sub {
 		my $image = shift;
 
 		# keep the resizing spec (image_300x300_f.jpg) for the image proxy
-		my ($location, $ttl) = $image
-			? ('/imageproxy/' . uri_escape_utf8($image) . "/$file", REDIRECT_TTL)
-			: (FALLBACK_IMAGE, FALLBACK_TTL);
+		my $location = $image
+			? '/imageproxy/' . uri_escape_utf8($image) . "/$file"
+			: $uuid ? '/html/images/playlists.png' : '/' . Plugins::TIDAL::Plugin->_pluginDataFor('icon');
+		my $ttl = $image ? REDIRECT_TTL : FALLBACK_TTL;
 
 		$response->code(RC_MOVED_TEMPORARILY);
 		$response->header('Location' => $location);
 		$response->header('Cache-Control' => "max-age=$ttl");
 		Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \'');
-	});
+	};
+
+	return _playlistImage($uuid, $redirect) if $uuid;
+	_artistImage($artistId, $redirect);
 }
 
-sub _currentImage {
+sub _artistImage {
+	my ($id, $cb) = @_;
+
+	return $cb->() unless Plugins::TIDAL::API->getSomeUserId();
+
+	Plugins::TIDAL::Plugin::getAPIHandler()->getArtist(sub {
+		my $artist = shift;
+		$cb->($artist->{id} && Plugins::TIDAL::API->getImageUrl($artist, undef, 'artist'));
+	}, $id);
+}
+
+sub _playlistImage {
 	my ($uuid, $cb) = @_;
 
 	my $known = $cache->get(_cacheKey($uuid));
