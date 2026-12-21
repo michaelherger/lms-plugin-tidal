@@ -170,11 +170,15 @@ sub cacheTrackMetadata {
 			my $artist = $entry->{artist};
 			($artist) = grep { $_->{type} eq 'MAIN' || $_->{main} } @{$entry->{artists}} unless $artist;
 
+			# TIDAL keeps a track's version ("Remix", "Radio Edit", "Live"...) apart from its title
+			my $title = $entry->{title};
+			$title .= " ($entry->{version})" if $entry->{version} && index(lc($title), lc($entry->{version})) < 0;
+
 			# consolidate metadata in case parsing of stream came first (huh?)
 			my $meta = {
 				%$oldMeta,
 				id => $entry->{id},
-				title => $entry->{title},
+				title => $title,
 				artist => $artist,
 				artists => $entry->{artists},
 				album => $entry->{album}->{title},
