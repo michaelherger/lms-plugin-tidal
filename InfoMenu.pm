@@ -46,15 +46,7 @@ sub menuInfoWeb {
 		my $api = Plugins::TIDAL::Plugin::getAPIHandler($client);
 
 		my $subInfo = sub {
-			my $favorites = shift || [];
-			my $action;
-
-			if ($type eq 'playlist') {
-				$action = (grep { $_->{uuid} eq $id } @$favorites) ? 'remove' : 'add';
-			} else {
-				$action = (grep { $_->{id} == $id && ($type =~ /$_->{type}/i || !$_->{type}) } @$favorites) ? 'remove' : 'add';
-			}
-
+			my $action = shift() ? 'remove' : 'add';
 			my $title = $action eq 'add' ? cstring($client, 'PLUGIN_TIDAL_ADD_TO_FAVORITES') : cstring($client, 'PLUGIN_TIDAL_REMOVE_FROM_FAVORITES');
 			my $items = [];
 
@@ -145,11 +137,7 @@ sub menuInfoWeb {
 
 		};
 
-		if ($type eq 'playlist') {
-			$api->getCollectionPlaylists( $subInfo );
-		} else {
-			$api->getFavorites( $subInfo, $type . 's' );
-		}
+		$api->isFavorite( $subInfo, $type, $id );
 
 	}, $request );
 }
