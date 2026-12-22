@@ -368,7 +368,7 @@ sub albumInfoMenu {
 }
 
 sub trackInfoMenu {
-	my ( $client, $url, $track, $remoteMeta ) = @_;
+	my ( $client, $url, $track, $remoteMeta, $tags ) = @_;
 	$remoteMeta ||= {};
 
 	my $isTidalTrack = $url =~ /^tidal:/;
@@ -442,28 +442,36 @@ sub trackInfoMenu {
 		} ],
 	} if $title;
 
+	my $menu = {
+		type => 'outlink',
+		items => $items,
+		name => cstring($client, 'PLUGIN_TIDAL_ON_TIDAL'),
+	};
+
 	# if we are playing a tidal track, then we can add it to favorites or playlists
-	if ( $url =~ m|tidal://| ) {
-		unshift @$items, ( {
-			type => 'link',
-			name => cstring($client, 'PLUGIN_TIDAL_ADD_TO_FAVORITES'),
-			url => \&addPlayingToFavorites,
-			passthrough => [ { url => $url } ],
-			image => 'html/images/favorites.png'
-		}, {
+	if ( my $playingId = Plugins::TIDAL::ProtocolHandler::getId($url) ) {
+		unshift @$items, {
 			type => 'link',
 			name => cstring($client, 'PLUGIN_TIDAL_ADD_TO_PLAYLIST'),
 			url => \&addPlayingToPlaylist,
 			passthrough => [ { url => $url } ],
 			image => 'html/images/playlists.png'
-		} );
+		};
+
+		# LMS doesn't wait while it builds the menu of a track, but it does when this one is opened
+		delete $menu->{items};
+		$menu->{url} = sub {
+			my ($client, $cb) = @_;
+
+			getAPIHandler($client)->isFavorite( sub {
+				my $favorite = Plugins::TIDAL::InfoMenu::favoriteItem($client, shift, 'track', $playingId, $tags->{menuMode});
+				$favorite->{image} = 'html/images/favorites.png';
+				$cb->({ items => [ $favorite, @$items ] });
+			}, 'track', $playingId );
+		};
 	}
 
-	return {
-		type => 'outlink',
-		items => $items,
-		name => cstring($client, 'PLUGIN_TIDAL_ON_TIDAL'),
-	};
+	return $menu;
 }
 
 sub _completed {
@@ -474,17 +482,6 @@ sub _completed {
 			name => cstring($client, 'COMPLETE'),
 		}],
 	});
-}
-
-sub addPlayingToFavorites {
-	my ($client, $cb, $args, $params) = @_;
-
-	my $id = Plugins::TIDAL::ProtocolHandler::getId($params->{url});
-	return _completed($client, $cb) unless $id;
-
-	Plugins::TIDAL::Plugin::getAPIHandler($client)->updateFavorite( sub {
-		_completed($client, $cb);
-	}, 'add', 'track', $id );
 }
 
 sub addPlayingToPlaylist {

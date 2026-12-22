@@ -46,28 +46,11 @@ sub menuInfoWeb {
 		my $api = Plugins::TIDAL::Plugin::getAPIHandler($client);
 
 		my $subInfo = sub {
-			my $action = shift() ? 'remove' : 'add';
-			my $title = $action eq 'add' ? cstring($client, 'PLUGIN_TIDAL_ADD_TO_FAVORITES') : cstring($client, 'PLUGIN_TIDAL_REMOVE_FROM_FAVORITES');
-			my $items = [];
+			my $isFavorite = shift;
+			my $menuMode = $request->getParam('menu');
+			my $items = [ favoriteItem($client, $isFavorite, $type, $id, $menuMode) ];
 
-			if ($request->getParam('menu')) {
-				push @$items, {
-					type => 'link',
-					name => $title,
-					isContextMenu => 1,
-					refresh => 1,
-					jive => {
-						nextWindow => 'parent',
-						actions => {
-							go => {
-								player => 0,
-								cmd    => [ 'tidal_action', $action ],
-								params => {	type => $type, id => $id }
-							}
-						},
-					},
-				};
-
+			if ($menuMode) {
 				# only tracks can be added to playlist
 				push @$items, {
 					type => 'link',
@@ -80,17 +63,6 @@ sub menuInfoWeb {
 					},
 				} if $type eq 'track';
 			} else {
-				push @$items, {
-					type => 'link',
-					name => $title,
-					url => sub {
-						my ($client, $ucb) = @_;
-						$api->updateFavorite( sub {
-							_completed($client, $ucb);
-						}, $action, $type, $id );
-					},
-				};
-
 				# only add tracks to playlists
 				push @$items, {
 					type => 'link',
@@ -140,6 +112,43 @@ sub menuInfoWeb {
 		$api->isFavorite( $subInfo, $type, $id );
 
 	}, $request );
+}
+
+# the menu item to add something to the favorites, or to remove it
+sub favoriteItem {
+	my ($client, $isFavorite, $type, $id, $menuMode) = @_;
+
+	my $action = $isFavorite ? 'remove' : 'add';
+	my $item = {
+		type => 'link',
+		name => cstring($client, $isFavorite ? 'PLUGIN_TIDAL_REMOVE_FROM_FAVORITES' : 'PLUGIN_TIDAL_ADD_TO_FAVORITES'),
+	};
+
+	return {
+		%$item,
+		isContextMenu => 1,
+		refresh => 1,
+		jive => {
+			nextWindow => 'parent',
+			actions => {
+				go => {
+					player => 0,
+					cmd    => [ 'tidal_action', $action ],
+					params => { type => $type, id => $id }
+				}
+			},
+		},
+	} if $menuMode;
+
+	return {
+		%$item,
+		url => sub {
+			my ($client, $cb) = @_;
+			Plugins::TIDAL::Plugin::getAPIHandler($client)->updateFavorite( sub {
+				_completed($client, $cb);
+			}, $action, $type, $id );
+		},
+	};
 }
 
 sub addToPlaylist {
