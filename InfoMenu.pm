@@ -272,22 +272,24 @@ sub menuAction {
 	}
 }
 
-# `tidal_action state url:<track url>` replies active:1 if the track is in the
-# favorites of the player's account, active:0 if it isn't, and no "active" if
-# TIDAL doesn't tell.
+# `tidal_action state url:<track url>`, or `type:track|album|artist|playlist id:<id>`,
+# replies active:1 if it is in the favorites of the player's account, active:0 if
+# it isn't, and no "active" if TIDAL doesn't tell.
 sub favoriteState {
 	my $request = shift;
 
-	my $id = Plugins::TIDAL::ProtocolHandler::getId($request->getParam('url'));
+	my $url = $request->getParam('url');
+	my $type = $url ? 'track' : $request->getParam('type');
+	my $id = $url ? Plugins::TIDAL::ProtocolHandler::getId($url) : $request->getParam('id');
 
 	$request->setStatusProcessing();
 
-	Plugins::TIDAL::Plugin::getAPIHandler($request->client)->getFavoriteIds( sub {
-		my $ids = shift;
+	Plugins::TIDAL::Plugin::getAPIHandler($request->client)->isFavorite( sub {
+		my $isFavorite = shift;
 
-		$request->addResult('active', (grep { $_ == $id } @{$ids->{TRACK}}) ? 1 : 0) if $ids;
+		$request->addResult('active', $isFavorite) if defined $isFavorite;
 		$request->setStatusDone();
-	} );
+	}, $type, $id );
 }
 
 sub menuBrowse {

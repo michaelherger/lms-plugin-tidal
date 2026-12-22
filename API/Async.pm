@@ -555,6 +555,17 @@ sub getFavoriteIds {
 	}, { _nocache => 1 });
 }
 
+# Is a track, album, artist or playlist a favorite? Calls back with 1 or 0, or
+# with nothing if TIDAL doesn't tell.
+sub isFavorite {
+	my ($self, $cb, $type, $id) = @_;
+
+	$self->getFavoriteIds(sub {
+		my $ids = shift || return $cb->();
+		$cb->((grep { $_ eq $id } @{$ids->{uc $type} || []}) ? 1 : 0);
+	});
+}
+
 sub getCollectionPlaylists {
 	my ($self, $cb, $refresh) = @_;
 
