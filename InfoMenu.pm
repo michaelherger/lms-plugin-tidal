@@ -22,6 +22,7 @@ sub init {
 
 	Slim::Control::Request::addDispatch( [ 'tidal_info', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuInfoWeb ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuAction ]	);
+	Slim::Control::Request::addDispatch( [ 'tidal_action', 'state' ],	[ 1, 1, 1, \&favoriteState ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', '_action' ],	[ 1, 1, 1, \&menuAction ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'items' ],	[ 1, 1, 1, \&menuBrowse ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'playlist', '_method' ],	[ 1, 1, 1, \&menuBrowse ]	);
@@ -45,36 +46,11 @@ sub menuInfoWeb {
 		my $api = Plugins::TIDAL::Plugin::getAPIHandler($client);
 
 		my $subInfo = sub {
-			my $favorites = shift || [];
-			my $action;
-
-			if ($type eq 'playlist') {
-				$action = (grep { $_->{uuid} eq $id } @$favorites) ? 'remove' : 'add';
-			} else {
-				$action = (grep { $_->{id} == $id && ($type =~ /$_->{type}/i || !$_->{type}) } @$favorites) ? 'remove' : 'add';
-			}
-
-			my $title = $action eq 'add' ? cstring($client, 'PLUGIN_TIDAL_ADD_TO_FAVORITES') : cstring($client, 'PLUGIN_TIDAL_REMOVE_FROM_FAVORITES');
+			my $isFavorite = shift;
+			my $menuMode = $request->getParam('menu');
 			my $items = [];
 
-			if ($request->getParam('menu')) {
-				push @$items, {
-					type => 'link',
-					name => $title,
-					isContextMenu => 1,
-					refresh => 1,
-					jive => {
-						nextWindow => 'parent',
-						actions => {
-							go => {
-								player => 0,
-								cmd    => [ 'tidal_action', $action ],
-								params => {	type => $type, id => $id }
-							}
-						},
-					},
-				};
-
+			if ($menuMode) {
 				# only tracks can be added to playlist
 				push @$items, {
 					type => 'link',
@@ -87,17 +63,6 @@ sub menuInfoWeb {
 					},
 				} if $type eq 'track';
 			} else {
-				push @$items, {
-					type => 'link',
-					name => $title,
-					url => sub {
-						my ($client, $ucb) = @_;
-						$api->updateFavorite( sub {
-							_completed($client, $ucb);
-						}, $action, $type, $id );
-					},
-				};
-
 				# only add tracks to playlists
 				push @$items, {
 					type => 'link',
@@ -128,6 +93,10 @@ sub menuInfoWeb {
 			$method->( $api, $items, sub {
 				my ($icon, $entry) = @_;
 
+				# in TIDAL one can only like the playlists of others
+				my $isOwn = $type eq 'playlist' && ($entry->{creator}->{id} || '') eq $api->userId;
+				unshift @$items, favoriteItem($client, $isFavorite, $type, $id, $menuMode) unless $isOwn;
+
 				# we need to add favorites for cliQuery to add them
 				$entry = Plugins::TIDAL::Plugin::_renderItem($client, $entry, { addArtistToTitle => 1 });
 				my $favorites = Slim::Control::XMLBrowser::_favoritesParams($entry) || {};
@@ -144,13 +113,46 @@ sub menuInfoWeb {
 
 		};
 
-		if ($type eq 'playlist') {
-			$api->getCollectionPlaylists( $subInfo );
-		} else {
-			$api->getFavorites( $subInfo, $type . 's' );
-		}
+		$api->isFavorite( $subInfo, $type, $id );
 
 	}, $request );
+}
+
+# the menu item to add something to the favorites, or to remove it
+sub favoriteItem {
+	my ($client, $isFavorite, $type, $id, $menuMode) = @_;
+
+	my $action = $isFavorite ? 'remove' : 'add';
+	my $item = {
+		type => 'link',
+		name => cstring($client, $isFavorite ? 'PLUGIN_TIDAL_REMOVE_FROM_FAVORITES' : 'PLUGIN_TIDAL_ADD_TO_FAVORITES'),
+	};
+
+	return {
+		%$item,
+		isContextMenu => 1,
+		refresh => 1,
+		jive => {
+			nextWindow => 'parent',
+			actions => {
+				go => {
+					player => 0,
+					cmd    => [ 'tidal_action', $action ],
+					params => { type => $type, id => $id }
+				}
+			},
+		},
+	} if $menuMode;
+
+	return {
+		%$item,
+		url => sub {
+			my ($client, $cb) = @_;
+			Plugins::TIDAL::Plugin::getAPIHandler($client)->updateFavorite( sub {
+				_completed($client, $cb);
+			}, $action, $type, $id );
+		},
+	};
 }
 
 sub addToPlaylist {
@@ -223,7 +225,10 @@ sub menuAction {
 	}
 
 	my $entity  = $request->getRequest(1);
-	my $id = $request->getParam('id');
+
+	# a skin knows the URL of a track that is playing, but not its id
+	my $url = $request->getParam('url');
+	my $id = $url ? Plugins::TIDAL::ProtocolHandler::getId($url) : $request->getParam('id');
 
 	# can be an action through a sub-feed (items) that needs to be displayed first,
 	# so we to be ready to re-drill, or can be a direct action
@@ -266,6 +271,26 @@ sub menuAction {
 			$api->updateFavorite( sub { }, $action, $type, $id );
 		}
 	}
+}
+
+# `tidal_action state url:<track url>`, or `type:track|album|artist|playlist id:<id>`,
+# replies active:1 if it is in the favorites of the player's account, active:0 if
+# it isn't, and no "active" if TIDAL doesn't tell.
+sub favoriteState {
+	my $request = shift;
+
+	my $url = $request->getParam('url');
+	my $type = $url ? 'track' : $request->getParam('type');
+	my $id = $url ? Plugins::TIDAL::ProtocolHandler::getId($url) : $request->getParam('id');
+
+	$request->setStatusProcessing();
+
+	Plugins::TIDAL::Plugin::getAPIHandler($request->client)->isFavorite( sub {
+		my $isFavorite = shift;
+
+		$request->addResult('active', $isFavorite) if defined $isFavorite;
+		$request->setStatusDone();
+	}, $type, $id );
 }
 
 sub menuBrowse {

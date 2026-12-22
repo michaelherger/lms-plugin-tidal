@@ -24,11 +24,6 @@ use constant CAN_MORE_HTTP_VERBS => Slim::Networking::SimpleAsyncHTTP->can('dele
 	__PACKAGE__->mk_accessor( rw => qw(
 		client
 		userId
-		updatedPlaylists
-	) );
-
-	__PACKAGE__->mk_accessor( hash => qw(
-		updatedFavorites
 	) );
 }
 
@@ -465,11 +460,6 @@ sub getFavorites {
 	my $order = $prefs->get('favoritesOrder') || '';
 	my $cacheKey = "tidal_favs_$type:$userId:$order";
 
-	# verify if that type has been updated and force refresh (don't confuse adding
-	# a playlist to favorites with changing the *content* of a playlist)
-	$refresh ||= $self->updatedFavorites($type);
-	$self->updatedFavorites($type, 0);
-
 	my $lookupSub = sub {
 		my $timestamp = shift;
 
@@ -531,14 +521,46 @@ sub getFavorites {
 	}
 }
 
+# The ids of all favorites, by type: { TRACK => [...], ALBUM => [...], ... }
+# TIDAL can't be asked about a single one. But it's just the ids, about 12 bytes
+# each, so keep them for a minute only: that's enough to open some menus in a
+# row, and changes made in other TIDAL apps are soon noticed.
+sub getFavoriteIds {
+	my ($self, $cb) = @_;
+
+	my $userId = $self->userId;
+	my $cacheKey = "tidal_fav_ids:$userId";
+
+	my $cached = $cache->get($cacheKey);
+	return $cb->($cached) if ref $cached;
+
+	$self->_get("/users/$userId/favorites/ids", sub {
+		my ($ids, $response) = @_;
+
+		# without a response we'd get nothing, or a hash with an error
+		return $cb->() unless $response;
+
+		$cache->set($cacheKey, $ids, 60);
+		$cb->($ids);
+	}, { _nocache => 1 });
+}
+
+# Is a track, album, artist or playlist a favorite? Calls back with 1 or 0, or
+# with nothing if TIDAL doesn't tell.
+sub isFavorite {
+	my ($self, $cb, $type, $id) = @_;
+
+	$self->getFavoriteIds(sub {
+		my $ids = shift || return $cb->();
+		$cb->((grep { $_ eq $id } @{$ids->{uc $type} || []}) ? 1 : 0);
+	});
+}
+
 sub getCollectionPlaylists {
 	my ($self, $cb, $refresh) = @_;
 
 	my $userId = $self->userId || return $cb->();
 	my $cacheKey = "tidal_playlists:$userId";
-
-	$refresh ||= $self->updatedPlaylists();
-	$self->updatedPlaylists(0);
 
 	my $lookupSub = sub {
 		my $timestamp = shift;
@@ -610,9 +632,10 @@ sub updateFavorite {
 	my $key = $type ne 'playlist' ? $type . 'Ids' : 'uuids';
 	$type .= 's';
 
-	# make favorites has updated
-	$self->updatedFavorites($type, 1);
-	$self->updatedPlaylists(1) if $type eq 'playlist';
+	my $done = sub {
+		$cache->remove("tidal_fav_ids:$userId");
+		$cb->();
+	};
 
 	if ($action eq 'add') {
 
@@ -624,14 +647,14 @@ sub updateFavorite {
 		my $headers = { 'Content-Type' => 'application/x-www-form-urlencoded' };
 
 		$self->_post("/users/$userId/favorites/$type",
-			sub { $cb->() },
+			$done,
 			$params,
 			$headers,
 		);
 	}
 	else {
 		$self->_delete("/users/$userId/favorites/$type/$id",
-			sub { $cb->() },
+			$done,
 		);
 	}
 }
