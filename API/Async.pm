@@ -24,11 +24,6 @@ use constant CAN_MORE_HTTP_VERBS => Slim::Networking::SimpleAsyncHTTP->can('dele
 	__PACKAGE__->mk_accessor( rw => qw(
 		client
 		userId
-		updatedPlaylists
-	) );
-
-	__PACKAGE__->mk_accessor( hash => qw(
-		updatedFavorites
 	) );
 }
 
@@ -465,11 +460,6 @@ sub getFavorites {
 	my $order = $prefs->get('favoritesOrder') || '';
 	my $cacheKey = "tidal_favs_$type:$userId:$order";
 
-	# verify if that type has been updated and force refresh (don't confuse adding
-	# a playlist to favorites with changing the *content* of a playlist)
-	$refresh ||= $self->updatedFavorites($type);
-	$self->updatedFavorites($type, 0);
-
 	my $lookupSub = sub {
 		my $timestamp = shift;
 
@@ -572,9 +562,6 @@ sub getCollectionPlaylists {
 	my $userId = $self->userId || return $cb->();
 	my $cacheKey = "tidal_playlists:$userId";
 
-	$refresh ||= $self->updatedPlaylists();
-	$self->updatedPlaylists(0);
-
 	my $lookupSub = sub {
 		my $timestamp = shift;
 
@@ -644,10 +631,6 @@ sub updateFavorite {
 	my $userId = $self->userId;
 	my $key = $type ne 'playlist' ? $type . 'Ids' : 'uuids';
 	$type .= 's';
-
-	# make favorites has updated
-	$self->updatedFavorites($type, 1);
-	$self->updatedPlaylists(1) if $type eq 'playlist';
 
 	my $done = sub {
 		$cache->remove("tidal_fav_ids:$userId");
