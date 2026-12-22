@@ -48,7 +48,7 @@ sub menuInfoWeb {
 		my $subInfo = sub {
 			my $isFavorite = shift;
 			my $menuMode = $request->getParam('menu');
-			my $items = [ favoriteItem($client, $isFavorite, $type, $id, $menuMode) ];
+			my $items = [];
 
 			if ($menuMode) {
 				# only tracks can be added to playlist
@@ -92,6 +92,10 @@ sub menuInfoWeb {
 
 			$method->( $api, $items, sub {
 				my ($icon, $entry) = @_;
+
+				# in TIDAL one can only like the playlists of others
+				my $isOwn = $type eq 'playlist' && ($entry->{creator}->{id} || '') eq $api->userId;
+				unshift @$items, favoriteItem($client, $isFavorite, $type, $id, $menuMode) unless $isOwn;
 
 				# we need to add favorites for cliQuery to add them
 				$entry = Plugins::TIDAL::Plugin::_renderItem($client, $entry, { addArtistToTitle => 1 });
