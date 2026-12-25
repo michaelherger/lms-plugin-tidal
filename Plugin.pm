@@ -551,7 +551,7 @@ sub _hasSearchText {
 	my $itemId = $params->{item_id};
 
 	return unless defined $itemId;
-	return $itemId =~ /^\d+_/ || ($itemId =~ /^\d+$/ && defined $params->{search});
+	return $itemId =~ /^(?:f{8}\.)?\d+_/ || ($itemId =~ /^\d+$/ && defined $params->{search});
 }
 
 sub getSearches {
