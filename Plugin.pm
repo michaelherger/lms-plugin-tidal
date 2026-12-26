@@ -3,6 +3,7 @@ package Plugins::TIDAL::Plugin;
 use strict;
 use Async::Util;
 use List::Util qw(first);
+use Tie::Cache::LRU;
 use URI::Escape qw(uri_escape_utf8);
 
 use base qw(Slim::Plugin::OPMLBased);
@@ -26,6 +27,9 @@ my $log = Slim::Utils::Log->addLogCategory({
 });
 
 my $prefs = preferences('plugin.tidal');
+
+# pages opened by their link, see _openLink()
+tie my %openedPages, 'Tie::Cache::LRU', 64;
 
 $prefs->migrate(3, sub {
 	$prefs->remove('accounts', 'cid', 'sec');
@@ -313,9 +317,19 @@ sub browseArtistMenu {
 sub _openLink {
 	my ($client, $cb, $args, $type, $id) = @_;
 
+	my $link = "tidal:$type:$id";
+	my $key  = join(':', getAPIHandler($client)->userId || '', $link);
+
+	# Some clients add a page with a command for each of its items, all at once. If we had to ask
+	# TIDAL for each, the fastest answer would come first. So use the page as it was opened.
+	if (defined $args->{params}->{item_id} && (my $page = $openedPages{$key})) {
+		return $cb->($page);
+	}
+
 	my $done = sub {
-		# for the items of this page
-		$cb->({ %{$_[0]}, query => { link => "tidal:$type:$id" } });
+		# the query is for the items of this page
+		my $page = $openedPages{$key} = { %{$_[0]}, query => { link => $link } };
+		$cb->($page);
 	};
 
 	if ($type eq 'artist') {
