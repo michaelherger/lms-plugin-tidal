@@ -905,6 +905,7 @@ sub _call {
 					$cb->();
 				},
 				{
+					keepAlive => 1,
 					cache => ($method eq 'get' && !$noCache && !$personalCache) ? 1 : 0,
 				}
 			);

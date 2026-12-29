@@ -102,6 +102,7 @@ sub _get {
 	main::INFOLOG && $log->is_info && $log->info("Getting $url?$query");
 
 	my $response = Slim::Networking::SimpleSyncHTTP->new({
+		keepAlive => 1,
 		timeout => 15,
 		cache => 1,
 		expiry => 86400,
