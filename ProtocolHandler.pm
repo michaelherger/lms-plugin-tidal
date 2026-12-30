@@ -173,11 +173,9 @@ sub explodePlaylist {
 		return $cb->( [ "tidal://$id." . Plugins::TIDAL::API::getFormat() ] ) if $type eq 'track';
 
 		my $method;
-		my $params = { id => $id };
 
 		if ($type eq 'playlist') {
 			$method = \&Plugins::TIDAL::Plugin::getPlaylist;
-			$params = { uuid => $id };
 		}
 		elsif ($type eq 'album') {
 			$method = \&Plugins::TIDAL::Plugin::getAlbum;
@@ -189,7 +187,7 @@ sub explodePlaylist {
 			$method = \&Plugins::TIDAL::Plugin::getMix;
 		}
 
-		$method->($client, $cb, {}, $params);
+		$method->($client, $cb, {}, $id);
 		main::INFOLOG && $log->is_info && $log->info("Getting $url: method: $method, id: $id");
 	}
 	else {

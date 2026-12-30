@@ -259,6 +259,8 @@ sub menuAction {
 			# this is only used if we have a direct RPC menu set in addToPlaylist
 			my $playlistId = $request->getParam('playlistId');
 			$api->updatePlaylist( sub { }, 'add', $playlistId, $id );
+		} elsif ($action eq 'use_account') {
+			$prefs->client($request->client)->set('userId', $id);
 		} else {
 			my $type = $request->getParam('type');
 			$api->updateFavorite( sub { }, $action, $type, $id );
@@ -385,7 +387,7 @@ sub _menuTrackInfo {
 		name => cstring($api->client, 'PLUGIN_TIDAL_TRACK_MIX'),
 		type => 'playlist',
 		url => \&Plugins::TIDAL::Plugin::getTrackRadio,
-		passthrough => [{ id => $id }],
+		passthrough => [ $id ],
 		itemActions => {
 			items => {
 				command     => ['tidal', 'items'],

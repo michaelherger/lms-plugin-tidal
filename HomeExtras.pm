@@ -21,7 +21,7 @@ sub initPlugin {
 	my $tag = $args{tag};
 
 	$class->SUPER::initPlugin(
-		feed => sub { handleFeed($tag, @_) },
+		feed => sub { handleFeed($args{link}, @_) },
 		tag  => "TIDALExtras${tag}",
 		extra => {
 			title => $args{title},
@@ -32,9 +32,9 @@ sub initPlugin {
 }
 
 sub handleFeed {
-	my ($tag, $client, $cb, $args) = @_;
+	my ($link, $client, $cb, $args) = @_;
 
-	$args->{params}->{menu} = "home_heroes_${tag}";
+	$args->{params}->{link} ||= $link;
 
 	Plugins::TIDAL::Plugin::handleFeed($client, $cb, $args);
 }
@@ -82,7 +82,8 @@ sub initPlugin {
 
 	$class->SUPER::initPlugin(
 		title => 'HOME',
-		tag => 'home'
+		tag => 'home',
+		link => 'tidal:home'
 	);
 }
 
@@ -126,7 +127,8 @@ sub initPlugin {
 
 	$class->SUPER::initPlugin(
 		title => 'PLUGIN_TIDAL_MY_MIX',
-		tag => 'mix'
+		tag => 'mix',
+		link => 'tidal:mixes'
 	);
 }
 
@@ -142,7 +144,8 @@ sub initPlugin {
 
 	$class->SUPER::initPlugin(
 		title => 'PLUGIN_TIDAL_MOODS',
-		tag => 'moods'
+		tag => 'moods',
+		link => 'tidal:moods'
 	);
 }
 
