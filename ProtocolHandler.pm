@@ -339,6 +339,8 @@ sub getMetadataFor {
 
 	# if metadata is in cache, we just need to add bitrate
 	if (ref $meta) {
+		$meta->{metadata} = Plugins::TIDAL::API->trackMetadata($meta);
+
 		# TODO - remove if we decide to move to our own cache file which we can version
 		$meta->{artist} = $meta->{artist}->{name} if ref $meta->{artist};
 
