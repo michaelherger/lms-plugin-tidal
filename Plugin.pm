@@ -339,15 +339,22 @@ sub _openLink {
 		getAlbum($client, $done, $args, { id => $id });
 	}
 	elsif ($type eq 'playlist') {
-		getPlaylist($client, $done, $args, { uuid => $id });
+		# A direct link has no parent row to tell us if this is our own playlist.
+		getAPIHandler($client)->playlistData(sub {
+			my $playlist = shift || {};
+			getPlaylist($client, $done, $args, { uuid => $id, creatorId => $playlist->{creator}->{id}, title => $playlist->{title} });
+		}, $id);
 	}
 	elsif ($type eq 'track_mix') {
 		getTrackRadio($client, $done, $args, { id => $id });
 	}
 	else {
-		getAPIHandler($client)->track(sub {
+		# A list has already supplied the tracks. Don't fetch each one again.
+		my $track = Slim::Utils::Cache->new->get("tidal_meta_$id");
+		my $render = sub {
 			$done->({ items => _renderTracks([ shift || () ], { addArtistToTitle => 1 }) });
-		}, $id);
+		};
+		$track && $track->{title} ? $render->($track) : getAPIHandler($client)->track($render, $id);
 	}
 }
 
@@ -727,7 +734,7 @@ sub getCollectionPlaylists {
 		$cb->( {
 			items => $items
 		} );
-	}, $args->{quantity} != 1 );
+	}, $args->{quantity} != 1 && !$args->{index} );
 }
 
 sub getFavorites {
@@ -743,7 +750,8 @@ sub getFavorites {
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{type}, $args->{quantity} != 1 );
+	# Don't refresh the list between chunks of the same menu.
+	}, $params->{type}, $args->{quantity} != 1 && !$args->{index} );
 }
 
 sub getArtist {
@@ -1073,7 +1081,8 @@ sub getPlaylist {
 	$api->playlist(sub {
 		my $items = _renderTracks($_[0], $renderArgs);
 		$cb->( {
-			items => $items
+			items => $items,
+			name => $params->{title},
 		} );
 	}, $params->{uuid} );
 }
@@ -1173,6 +1182,7 @@ sub _renderPlaylist {
 	return {
 		name => $item->{title},
 		metadata => Plugins::TIDAL::API->thing('playlist', $item->{uuid}, $item->{title}),
+		menuLink => "tidal:playlist:$item->{uuid}",
 		line1 => $item->{title},
 		line2 => join(', ', uniq(map { $_->{name} } @{$item->{promotedArtists} || []})),
 		favorites_url => 'tidal://playlist:' . $item->{uuid},
@@ -1219,6 +1229,7 @@ sub _renderAlbum {
 	return {
 		name => $title,
 		metadata => $metadata,
+		menuLink => $metadata->{link},
 		line1 => $item->{title},
 		line2 => $artist->{name},
 		textkey => $sorted ? substr( uc($item->{title}), 0, 1 ) : undef,
@@ -1275,6 +1286,8 @@ sub _renderTrack {
 	return {
 		name => $title,
 		metadata => Plugins::TIDAL::API->trackMetadata($item),
+		menuLink => "tidal:track:$item->{id}",
+		playAsShown => 1,
 		type => 'audio',
 		favorites_title => $item->{title} . ' - ' . $item->{artist}->{name},
 		line1 => $item->{title},
@@ -1365,6 +1378,7 @@ sub _renderArtist {
 	return {
 		name => $item->{name},
 		metadata => Plugins::TIDAL::API->thing('artist', $item->{id}, $item->{name}),
+		menuLink => "tidal:artist:$item->{id}",
 		textkey => $args->{sorted} ? substr( uc($item->{name}), 0, 1 ) : undef,
 		type => 'outline',
 		url => \&getArtist,
