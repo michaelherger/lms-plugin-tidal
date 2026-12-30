@@ -1,6 +1,7 @@
 package Plugins::TIDAL::Plugin;
 
 use strict;
+use HTML::Entities qw(decode_entities);
 use Async::Util;
 use List::Util qw(first);
 use URI::Escape qw(uri_escape_utf8);
@@ -788,10 +789,55 @@ sub getAlbum {
 
 	getAPIHandler($client)->albumTracks(sub {
 		my $items = _renderTracks(shift);
+
+		# LMS passes an index when the album is opened, but not when it's played
+		push @$items, {
+			name => cstring($client, 'DESCRIPTION'),
+			type => 'link',
+			url => \&getAlbumReview,
+			passthrough => [{ id => $params->{id} }],
+		} if @$items && defined $args->{index};
+
 		$cb->( {
 			items => $items
 		} );
 	}, $params->{id});
+}
+
+sub getAlbumReview {
+	my ( $client, $cb, $args, $params ) = @_;
+
+	getAPIHandler($client)->albumReview(sub {
+		$cb->(_renderText(shift));
+	}, $params->{id});
+}
+
+sub getBiography {
+	my ( $client, $cb, $args, $params ) = @_;
+
+	getAPIHandler($client)->artistBio(sub {
+		$cb->(_renderText(shift));
+	}, $params->{id});
+}
+
+# A page with TIDAL's text as plain text; LMS shows "Empty" when there is none.
+# [wimpLink ...]Name[/wimpLink] becomes Name, and each <br/> starts a new paragraph.
+sub _renderText {
+	my $text = shift || '';
+
+	$text =~ s{\[wimpLink[^\]]*\](.*?)\[/wimpLink\]}{$1}gs;
+	$text =~ s{<br\s*/?>}{\n}gi;
+	$text =~ s{<[a-zA-Z/][^>]*>}{}g;
+	decode_entities($text);
+	$text =~ s/^\s+|\s+$//g;
+	$text =~ s/\s*\n\s*/\n\n/g;
+
+	return {
+		items => $text ? [{
+			name => $text,
+			type => 'textarea',
+		}] : []
+	};
 }
 
 sub getGenres {
@@ -1257,6 +1303,10 @@ sub _renderArtist {
 	push @$items, {
 		name => cstring($client, "PLUGIN_TIDAL_SIMILAR_ARTISTS"),
 		url => \&getSimilarArtists,
+		passthrough => [{ id => $item->{id} }],
+	},{
+		name => cstring($client, 'PLUGIN_TIDAL_BIOGRAPHY'),
+		url => \&getBiography,
 		passthrough => [{ id => $item->{id} }],
 	};
 

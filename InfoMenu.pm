@@ -316,6 +316,10 @@ sub menuBrowse {
 				$cb->($feed);
 			}, $args, { id => $id } );
 
+		} elsif ( $type eq 'review' ) {
+
+			Plugins::TIDAL::Plugin::getAlbumReview($client, $cb, $args, { id => $id } );
+
 		} elsif ( $type eq 'artist' ) {
 
 			Plugins::TIDAL::Plugin::getAPIHandler($client)->getArtist(sub {
@@ -575,6 +579,15 @@ sub _menuAlbumInfo {
 			name  => $album->{url},
 			label => 'URL',
 			parseURLs => 1
+		}, {
+			type => 'link',
+			name => cstring($api->client, 'DESCRIPTION'),
+			itemActions => {
+				items => {
+					command     => ['tidal_browse', 'items'],
+					fixedParams => { type => 'review', id => $id },
+				},
+			},
 		} );
 
 		my $icon = Plugins::TIDAL::API->getImageUrl($album, 'usePlaceholder');
