@@ -112,7 +112,7 @@ sub similarArtists {
 	});
 }
 
-# An artist's biography, or an album's review, as TIDAL writes it: the text, or nothing when it has none.
+# An artist's biography or an album's review: the text, or undef if TIDAL has none
 sub artistBio {
 	my ($self, $cb, $id) = @_;
 	$self->_getText("/artists/$id/bio", $cb);
@@ -922,8 +922,7 @@ sub _call {
 				sub {
 					my ($http, $error) = @_;
 
-					# TIDAL answers 404 for an artist without a biography or an album without a review: that is
-					# its answer, kept like a text so it isn't asked again until the cache expires. Other errors keep nothing.
+					# with _cacheNotFoundResponse, a 404 means TIDAL has none: cache that like any other answer
 					if ($cacheNotFoundResponse && ($error || '') =~ /^404\b/) {
 						main::INFOLOG && $log->is_info && $log->info("None at $url");
 						$cache->set($cacheKey, {}, $ttl) unless $noCache;

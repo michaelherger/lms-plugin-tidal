@@ -1,8 +1,8 @@
 package Plugins::TIDAL::Plugin;
 
 use strict;
-use Async::Util;
 use HTML::Entities qw(decode_entities);
+use Async::Util;
 
 use base qw(Slim::Plugin::OPMLBased);
 
@@ -270,13 +270,8 @@ sub browseArtistMenu {
 				} @$items ];
 			}
 
-			if (scalar @$items == 1) {
-				return _artistWithMenu($client, $items->[0], sub {
-					my $row = shift;
-					$cb->( {
-						items => ref $row->{items} ? $row->{items} : [ $row ]
-					} );
-				}, $params);
+			if (scalar @$items == 1 && ref $items->[0]->{items}) {
+				$items = $items->[0]->{items};
 			}
 
 			$cb->( {
@@ -656,103 +651,43 @@ sub getMix {
 sub getAlbum {
 	my ( $client, $cb, $args, $params ) = @_;
 
-	my $api = getAPIHandler($client);
+	getAPIHandler($client)->albumTracks(sub {
+		my $items = _renderTracks(shift);
 
-	Async::Util::achain(
-		steps => [
-			sub {
-				my (undef, $acb) = @_;
+		# LMS passes an index when the album is opened, but not when it's played
+		push @$items, {
+			name => cstring($client, 'DESCRIPTION'),
+			type => 'link',
+			url => \&getAlbumReview,
+			passthrough => [{ id => $params->{id} }],
+		} if @$items && defined $args->{index};
 
-				$api->albumTracks(sub {
-					$acb->(_renderTracks(shift));
-				}, $params->{id});
-			},
-			# The review after the tracks, as the Qobuz plugin shows an album's description, only when the album is
-			# opened: LMS then asks for rows (`index`, `quantity`) reaching past the tracks. It asks for none when it
-			# plays the album, for one track when it goes through the album to it, and for none on the web skin's
-			# first page.
-			sub {
-				my ($items, $acb) = @_;
-
-				return $acb->($items) unless @$items && defined $args->{index} && $args->{index} + $args->{quantity} > @$items;
-
-				$api->albumReview(sub {
-					my $review = _stripMarkup(shift);
-					push @$items, _textItem($client, 'DESCRIPTION', $review) if $review;
-					$acb->($items);
-				}, $params->{id});
-			},
-		],
-		cb => sub {
-			my ($items) = @_;
-
-			$cb->( {
-				items => $items
-			} );
-		}
-	);
-}
-
-# An artist's menu, with a Biography where TIDAL has one, as the Qobuz plugin shows it: asked as the page opens.
-# The menu comes from _renderArtist as it is; the Biography is all this adds. When LMS goes through the artist to one
-# of its rows (`index`, `quantity` 1, playing or opening that row), nothing is asked: the menu is all it needs.
-sub getBiography {
-	my ( $client, $cb, $args, $params ) = @_;
-
-	return $cb->( { items => $params->{items} } )
-		if defined $args->{index} && $args->{index} + $args->{quantity} <= @{$params->{items}};
-
-	getAPIHandler($client)->artistBio(sub {
-		my $bio = _stripMarkup(shift);
 		$cb->( {
-			items => [ @{$params->{items}}, $bio ? {
-				name  => cstring($client, 'PLUGIN_TIDAL_BIOGRAPHY'),
-				image => $params->{image},
-				items => [{
-					name => $bio,
-					type => 'textarea',
-				}],
-			} : () ],
+			items => $items
 		} );
 	}, $params->{id});
 }
 
-# an artist row with its menu in place, for callers that show the menu itself rather than the row (Browse on TIDAL's
-# single match, the info menu's Artist link). Only a row _renderArtist flagged artistMenuWithBiography is opened;
-# anything else comes back as it is. The caller's LMS args go along, so going through it to a row asks nothing.
-sub _artistWithMenu {
-	my ($client, $row, $cb, $args) = @_;
+sub getAlbumReview {
+	my ( $client, $cb, $args, $params ) = @_;
 
-	return $cb->($row) unless ref $row && $row->{artistMenuWithBiography};
-
-	getBiography($client, sub {
-		my %open = %$row;
-		delete @open{qw(url passthrough artistMenuWithBiography)};
-		$open{items} = $_[0]->{items};
-		$cb->(\%open);
-	}, $args || {}, $row->{passthrough}->[0]);
+	getAPIHandler($client)->albumReview(sub {
+		$cb->(_renderText(shift));
+	}, $params->{id});
 }
 
-# a row that opens a text, as the Qobuz plugin shows an album's description
-sub _textItem {
-	my ($client, $title, $text) = @_;
+sub getBiography {
+	my ( $client, $cb, $args, $params ) = @_;
 
-	return {
-		name  => cstring($client, $title),
-		items => [{
-			name => $text,
-			type => 'textarea',
-		}],
-	};
+	getAPIHandler($client)->artistBio(sub {
+		$cb->(_renderText(shift));
+	}, $params->{id});
 }
 
-# TIDAL's texts link artists and albums as [wimpLink artistId="..."]Name[/wimpLink] and end each paragraph
-# with a single <br/>: keep the names, and leave a blank line between paragraphs so they read apart. Tags are matched
-# as LMS's Slim::Formats::XML::unescapeAndTrim matches them, so a "<" in the text stays; entities are decoded after.
-sub _stripMarkup {
-	my $text = shift;
-
-	return '' unless defined $text && !ref $text;
+# A page with TIDAL's text as plain text; LMS shows "Empty" when there is none.
+# [wimpLink ...]Name[/wimpLink] becomes Name, and each <br/> starts a new paragraph.
+sub _renderText {
+	my $text = shift || '';
 
 	$text =~ s{\[wimpLink[^\]]*\](.*?)\[/wimpLink\]}{$1}gs;
 	$text =~ s{<br\s*/?>}{\n}gi;
@@ -761,7 +696,12 @@ sub _stripMarkup {
 	$text =~ s/^\s+|\s+$//g;
 	$text =~ s/\s*\n\s*/\n\n/g;
 
-	return $text;
+	return {
+		items => $text ? [{
+			name => $text,
+			type => 'textarea',
+		}] : []
+	};
 }
 
 sub getGenres {
@@ -1227,6 +1167,10 @@ sub _renderArtist {
 		name => cstring($client, "PLUGIN_TIDAL_SIMILAR_ARTISTS"),
 		url => \&getSimilarArtists,
 		passthrough => [{ id => $item->{id} }],
+	},{
+		name => cstring($client, 'PLUGIN_TIDAL_BIOGRAPHY'),
+		url => \&getBiography,
+		passthrough => [{ id => $item->{id} }],
 	};
 
 	my $itemActions = {
@@ -1239,26 +1183,20 @@ sub _renderArtist {
 		},
 	};
 
-	my $image = Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder');
-
 	return scalar @$items > 1
 	? {
 		name => $item->{name},
 		textkey => $args->{sorted} ? substr( uc($item->{name}), 0, 1 ) : undef,
 		type => 'outline',
-		# opened as a page, so it can carry the artist's Biography (getBiography)
-		url => \&getBiography,
-		passthrough => [{ id => $item->{id}, items => $items, image => $image }],
-		# tells _artistWithMenu this row's menu is the one getBiography opens
-		artistMenuWithBiography => 1,
+		items => $items,
 		itemActions => $itemActions,
-		image => $image,
+		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
 	}
 	: {
 		%{$items->[0]},
 		name => $item->{name},
 		itemActions => $itemActions,
-		image => $image,
+		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
 	};
 }
 
