@@ -23,8 +23,6 @@ sub init {
 	Slim::Control::Request::addDispatch( [ 'tidal_info', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuInfoWeb ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', 'items', '_index', '_quantity' ],	[ 1, 1, 1, \&menuAction ]	);
 	Slim::Control::Request::addDispatch( [ 'tidal_action', '_action' ],	[ 1, 1, 1, \&menuAction ]	);
-	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'items' ],	[ 1, 1, 1, \&menuBrowse ]	);
-	Slim::Control::Request::addDispatch( [ 'tidal_browse', 'playlist', '_method' ],	[ 1, 1, 1, \&menuBrowse ]	);
 }
 
 sub menuInfoWeb {
@@ -35,7 +33,7 @@ sub menuInfoWeb {
 	my $id = $request->getParam('id');
 
 	$request->addParam('_index', 0);
-	$request->addParam('_quantity', 10);
+	$request->addParam('_quantity', 200);
 
 	# we can't get the response live, we must be called back by cliQuery to
 	# call it back ourselves
@@ -261,117 +259,13 @@ sub menuAction {
 			# this is only used if we have a direct RPC menu set in addToPlaylist
 			my $playlistId = $request->getParam('playlistId');
 			$api->updatePlaylist( sub { }, 'add', $playlistId, $id );
+		} elsif ($action eq 'use_account') {
+			$prefs->client($request->client)->set('userId', $id);
 		} else {
 			my $type = $request->getParam('type');
 			$api->updateFavorite( sub { }, $action, $type, $id );
 		}
 	}
-}
-
-sub menuBrowse {
-	my $request = shift;
-
-	my $client = $request->client;
-
-	my $itemId = $request->getParam('item_id');
-	my $type = $request->getParam('type');
-	my $id = $request->getParam('id');
-
-	$request->addParam('_index', 0);
-	# TODO: why do we need to set that
-	$request->addParam('_quantity', 200);
-
-	main::INFOLOG && $log->is_info && $log->info("Browsing for item_id:$itemId or type:$type:$id");
-
-	# if we are descending, no need to search, just get our root
-	if ( defined $itemId ) {
-		my ($key) = $itemId =~ /([^\.]+)/;
-		if (my $cached = ${$rootFeeds{$key} || \''}) {
-			main::INFOLOG && $log->is_info && $log->info("re-drilling using cache key: $key");
-			Slim::Control::XMLBrowser::cliQuery('tidal_browse', $cached, $request);
-			return;
-		}
-	}
-
-	# this key will prefix each action's hierarchy that JSON will sent us which
-	# allows us to find back our root feed. During drill-down, that prefix is
-	# removed and XMLBrowser descends the feed.
-	# ideally, we would like to not have to do that but that means we leave some
-	# breadcrums *before* we arrive here, in the _renderXXX family but I don't
-	# know how so we have to build our own "fake" dispatch just for that
-	# we only need to do that when we have to redescend further that hierarchy,
-	# not when it's one shot and we assume that only one controller wants to use
-	# a client at the same time
-	my $key = $client->id =~ s/://gr;
-	$request->addParam('item_id', $key);
-
-	Slim::Control::XMLBrowser::cliQuery('tidal_browse', sub {
-		my ($client, $cb, $args) = @_;
-
-		if ( $type eq 'album' ) {
-
-			Plugins::TIDAL::Plugin::getAlbum($client, sub {
-				my $feed = $_[0];
-				$rootFeeds{$key} = \$feed;
-				$cb->($feed);
-			}, $args, { id => $id } );
-
-		} elsif ( $type eq 'artist' ) {
-
-			Plugins::TIDAL::Plugin::getAPIHandler($client)->getArtist(sub {
-				my $feed = Plugins::TIDAL::Plugin::_renderItem( $client, $_[0] ) if $_[0];
-				$rootFeeds{$key} = \$feed;
-				# no need to add any action, the root 'tidal_browse' is memorized and cliQuery
-				# will provide us with item_id hierarchy. All we need is to know where our root
-				# by prefixing item_id with a min 8-digits length hex string
-				$cb->($feed);
-			}, $id );
-
-		} elsif ( $type eq 'playlist' ) {
-
-			Plugins::TIDAL::Plugin::getAPIHandler($client)->playlist(sub {
-				my $items = [ map { Plugins::TIDAL::Plugin::_renderItem( $client, $_) } @{$_[0]} ] if $_[0];
-				# don't memorize the feed as we won't redescend into it (maybe we'll use 'M' again)
-				$cb->( { items => $items } );
-			}, $id );
-
-		} elsif ( $type eq 'track' ) {
-
-			# track must be in cache, no memorizing
-			my $cache = Slim::Utils::Cache->new;
-			my $track = Plugins::TIDAL::Plugin::_renderItem( $client, $cache->get('tidal_meta_' . $id), { addArtistToTitle => 1 } );
-			$cb->( { items => [ $track ] } );
-
-		} elsif ( $type eq 'track_mix' ) {
-
-			Plugins::TIDAL::Plugin::getAPIHandler($client)->trackRadio(sub {
-				my $feed = { };
-				$feed->{items} = [ map { Plugins::TIDAL::Plugin::_renderItem( $client, $_) } @{$_[0]} ] if $_[0];
-				# memorize feed as we will drill-down again
-				$rootFeeds{$key} = \$feed;
-				$cb->($feed);
-			}, $id);
-=comment
-		} elsif ( $type eq 'podcast' ) {
-
-			# we need to re-acquire the podcast itself
-			Plugins::TIDAL::Plugin::getAPIHandler($client)->podcast(sub {
-				my $podcast = shift;
-				Plugins::TIDAL::Plugin::getPodcastEpisodes($client, $cb, $args, {
-					id => $id,
-					podcast => $podcast,
-				} );
-			}, $id );
-
-		} elsif ( $type eq 'episode' ) {
-
-			# episode must be in cache, no memorizing
-			my $cache = Slim::Utils::Cache->new;
-			my $episode = Plugins::TIDAL::Plugin::_renderItem( $client, $cache->get('tidal_episode_meta_' . $id) );
-			$cb->( { items => [$episode] });
-=cut
-		}
-	}, $request );
 }
 
 sub _menuBase {
@@ -393,8 +287,8 @@ sub _menuAdd {
 
 	my $actions = {
 			items => {
-				command     => [ 'tidal_browse', 'playlist', $cmd ],
-				fixedParams => { type => $type, id => $id },
+				command     => [ 'tidal', 'playlist', $cmd ],
+				fixedParams => { link => "tidal:$type:$id" },
 			},
 		};
 
@@ -415,8 +309,8 @@ sub _menuPlay {
 
 	my $actions = {
 			items => {
-				command     => [ 'tidal_browse', 'playlist', 'load' ],
-				fixedParams => { type => $type, id => $id },
+				command     => [ 'tidal', 'playlist', 'load' ],
+				fixedParams => { link => "tidal:$type:$id" },
 			},
 		};
 
@@ -485,41 +379,31 @@ sub _menuTrackInfo {
 		label => 'ALBUM',
 		itemActions => {
 			items => {
-				command     => ['tidal_browse', 'items'],
-				fixedParams => { type => 'album', id => $track->{album_id} },
+				command     => ['tidal', 'items'],
+				fixedParams => { link => "tidal:album:$track->{album_id}" },
 			},
 		},
-	}, {
-		type => 'link',
-		name =>  $track->{artist}->{name},
-		label => 'ARTIST',
-		itemActions => {
-			items => {
-				command     => ['tidal_browse', 'items'],
-				fixedParams => { type => 'artist', id => $track->{artist}->{id} },
-			},
-		},
-	}, {
+	}, _artistEntries($track), {
 		name => cstring($api->client, 'PLUGIN_TIDAL_TRACK_MIX'),
 		type => 'playlist',
 		url => \&Plugins::TIDAL::Plugin::getTrackRadio,
-		passthrough => [{ id => $id }],
+		passthrough => [ $id ],
 		itemActions => {
 			items => {
-				command     => ['tidal_browse', 'items'],
-				fixedParams => { type => 'track_mix', id => $id },
+				command     => ['tidal', 'items'],
+				fixedParams => { link => "tidal:track_mix:$id" },
 			},
 			play => {
-				command     => ['tidal_browse', 'playlist', 'load'],
-				fixedParams => { type => 'track_mix', id => $id },
+				command     => ['tidal', 'playlist', 'load'],
+				fixedParams => { link => "tidal:track_mix:$id" },
 			},
 			add => {
-				command     => ['tidal_browse', 'playlist', 'add'],
-				fixedParams => { type => 'track_mix', id => $id },
+				command     => ['tidal', 'playlist', 'add'],
+				fixedParams => { link => "tidal:track_mix:$id" },
 			},
 			insert => {
-				command     => ['tidal_browse', 'playlist', 'insert'],
-				fixedParams => { type => 'track_mix', id => $id },
+				command     => ['tidal', 'playlist', 'insert'],
+				fixedParams => { link => "tidal:track_mix:$id" },
 			},
 		},
 	}, {
@@ -536,6 +420,22 @@ sub _menuTrackInfo {
 	$cb->($track->{cover}, $track);
 }
 
+sub _artistEntries {
+	my $item = shift;
+
+	return map { {
+		type => 'link',
+		name => $_->{title},
+		label => 'ARTIST',
+		itemActions => {
+			items => {
+				command     => ['tidal', 'items'],
+				fixedParams => { link => $_->{link} },
+			},
+		},
+	} } grep { $_->{link} } @{Plugins::TIDAL::API->artists($item)};
+}
+
 sub _menuAlbumInfo {
 	my ($api, $items, $cb, $params) = @_;
 
@@ -548,17 +448,7 @@ sub _menuAlbumInfo {
 		my $base = _menuBase($api->client, 'album', $id, $params);
 		push @$items, @$base if @$base;
 
-		push @$items, ( {
-			type => 'playlist',
-			name =>  $album->{artist}->{name} || $album->{artists}->[0]->{name},,
-			label => 'ARTIST',
-			itemActions => {
-				items => {
-					command     => ['tidal_browse', 'items'],
-					fixedParams => { type => 'artist', id => $album->{artist}->{id} },
-				},
-			},
-		}, {
+		push @$items, ( _artistEntries($album), {
 			type => 'text',
 			name => $album->{numberOfTracks} || 0,
 			label => 'TRACK_NUMBER',
@@ -598,8 +488,8 @@ sub _menuArtistInfo {
 			label => 'ARTIST',
 			itemActions => {
 				items => {
-					command     => ['tidal_browse', 'items'],
-					fixedParams => { type => 'artist', id => $artist->{id} },
+					command     => ['tidal', 'items'],
+					fixedParams => { link => "tidal:artist:$artist->{id}" },
 				},
 			},
 		}, {

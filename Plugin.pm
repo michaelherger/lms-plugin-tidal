@@ -3,6 +3,7 @@ package Plugins::TIDAL::Plugin;
 use strict;
 use Async::Util;
 use List::Util qw(first);
+use Plugins::TIDAL::Menu;
 use URI::Escape qw(uri_escape_utf8);
 
 use base qw(Slim::Plugin::OPMLBased);
@@ -26,6 +27,9 @@ my $log = Slim::Utils::Log->addLogCategory({
 });
 
 my $prefs = preferences('plugin.tidal');
+
+# "tidal:favorites:albums" goes to menu_favorites with 'albums'.
+my $pages = Plugins::TIDAL::Menu->new('tidal', \&handleFeed, sub { getAPIHandler($_[0])->userId });
 
 $prefs->migrate(3, sub {
 	$prefs->remove('accounts', 'cid', 'sec');
@@ -161,7 +165,7 @@ sub getLibraryStats {
 }
 
 sub handleFeed {
-	my ($client, $cb, $args) = @_;
+	my ($client, $cb) = @_;
 
 	if ( !Plugins::TIDAL::API->getSomeUserId() ) {
 		return $cb->({
@@ -172,93 +176,70 @@ sub handleFeed {
 		});
 	}
 
-	if ($args->{params} && (my $menu = $args->{params}->{menu})) {
-		if ($menu eq 'home_heroes_home') {
-			return getHome( $client, sub {
-				my $items = shift;
+	return $pages->open(@_);
+}
 
-				$cb->($items);
-			} );
-		}
-		elsif ($menu eq 'home_heroes_mix') {
-			return getMyMixes( $client, $cb );
-		}
-		elsif ($menu eq 'home_heroes_moods') {
-			return getMoods( $client, $cb );
-		}
-	}
+sub menu_root {
+	my ($client, $cb, $args) = @_;
 
 	my $items = [{
 		name => cstring($client, 'HOME'),
 		image => 'plugins/TIDAL/html/home.png',
 		type => 'link',
-		url => \&getHome,
+		menuLink => 'tidal:home',
 	},{
 		name => cstring($client, 'PLUGIN_TIDAL_FEATURES'),
 		image => 'plugins/TIDAL/html/featured_MTL_svg_trophy.png',
 		type => 'link',
-		url => \&getFeatured,
+		menuLink => 'tidal:features',
 	},{
 		name => cstring($client, 'PLUGIN_TIDAL_MY_MIX'),
 		image => 'plugins/TIDAL/html/mix_MTL_svg_stream.png',
 		type => 'link',
-		url => \&getMyMixes,
+		menuLink => 'tidal:mixes',
 	},{
 		name => cstring($client, 'PLAYLISTS'),
 		image => 'html/images/playlists.png',
 		type => 'link',
-		url => \&getCollectionPlaylists,
+		menuLink => 'tidal:playlists',
 	},{
 		name => cstring($client, 'ALBUMS'),
 		image => 'html/images/albums.png',
 		type => 'link',
-		url => \&getFavorites,
-		passthrough => [{ type => 'albums' }],
+		menuLink => 'tidal:favorites:albums',
 	},{
 		name => cstring($client, 'SONGS'),
 		image => 'html/images/playall.png',
 		type => 'link',
-		url => \&getFavorites,
-		passthrough => [{ type => 'tracks' }],
+		menuLink => 'tidal:favorites:tracks',
 	},{
 		name => cstring($client, 'ARTISTS'),
 		image => 'html/images/artists.png',
 		type => 'link',
-		url => \&getFavorites,
-		passthrough => [{ type => 'artists' }],
+		menuLink => 'tidal:favorites:artists',
 	},{
 		name  => cstring($client, 'SEARCH'),
 		image => 'html/images/search.png',
 		type  => 'link',
-		url   => \&getSearches,
+		menuLink => 'tidal:searches',
 	},{
 		name  => cstring($client, 'GENRES'),
 		image => 'html/images/genres.png',
 		type => 'link',
-		url  => \&getGenres,
+		menuLink => 'tidal:genres',
 	},{
 		name  => cstring($client, 'PLUGIN_TIDAL_MOODS'),
 		image => 'plugins/TIDAL/html/moods_MTL_icon_celebration.png',
 		type => 'link',
-		url  => \&getMoods,
+		menuLink => 'tidal:moods',
 	} ];
 
 	if ($client && scalar keys %{$prefs->get('accounts') || {}} > 1) {
 		push @$items, {
 			name => cstring($client, 'PLUGIN_TIDAL_SELECT_ACCOUNT'),
 			image => __PACKAGE__->_pluginDataFor('icon'),
-			url => \&selectAccount,
+			menuLink => 'tidal:accounts',
 		};
-	}
-
-	# Search opens the recent searches, unless the request comes with a text to search for
-	my $position = first { ($items->[$_]->{url} || '') eq \&getSearches } 0 .. $#$items;
-	if ( _hasSearchText($args->{params}) ) {
-		$items->[$position]->{type} = 'search';
-		$items->[$position]->{url}  = \&newSearch;
-	}
-	else {
-		$items->[$position]->{passthrough} = [{ position => $position }];
 	}
 
 	$cb->({ items => $items });
@@ -279,24 +260,20 @@ sub browseArtistMenu {
 				} @$items ];
 			}
 
-			if (scalar @$items == 1 && ref $items->[0]->{items}) {
-				$items = $items->[0]->{items};
+			if (scalar @$items == 1) {
+				return handleFeed($client, $cb, $params, { link => $items->[0]->{menuLink} });
 			}
 
 			$cb->( {
-				items => $items
+				items => $pages->rows($items)
 			} );
 		};
 
 		if (my ($extId) = grep /tidal:artist:(\d+)/, @{$artistObj->extIds}) {
-			($args->{artistId}) = $extId =~ /tidal:artist:(\d+)/;
-			return getArtist($client, $renderer, $params, $args);
+			return handleFeed($client, $cb, $params, { link => $extId });
 		}
 		else {
-			$args->{search} = $artistObj->name;
-			$args->{type} = 'artists';
-
-			return search($client, $renderer, $params, $args);
+			return search($client, $renderer, $params, uri_escape_utf8($artistObj->name), 'artists');
 		}
 	}
 
@@ -306,27 +283,29 @@ sub browseArtistMenu {
 	}]);
 }
 
-sub selectAccount {
+sub menu_accounts {
 	my ( $client, $cb ) = @_;
 
 	my $userId = getAPIHandler($client)->userId;
 	my $items = [ map {
+		my $id = $_->{userId};
 		my $name = Plugins::TIDAL::API->getHumanReadableName($_);
-		$name = '* ' . $name if $_->{userId} == $userId;
+		$name = '* ' . $name if $id == $userId;
 
 		{
 			name => $name,
+			# To open something must not change anything, so this is a command. The function is for clients without them.
+			jive => { actions => {
+				go => { player => 0, cmd => [ 'tidal_action', 'use_account' ], params => { id => $id }, nextWindow => 'parent' },
+			} },
 			url => sub {
-				my ($client, $cb2, $params, $args) = @_;
-				$prefs->client($client)->set('userId', $args->{id});
+				my ($client, $cb2) = @_;
+				$prefs->client($client)->set('userId', $id);
 
 				$cb2->({ items => [{
 					nextWindow => 'grandparent',
 				}] });
 			},
-			passthrough => [{
-				id => $_->{userId}
-			}],
 			nextWindow => 'parent'
 		}
 	} sort values %{ $prefs->get('accounts') || {} } ];
@@ -373,9 +352,8 @@ sub trackInfoMenu {
 		line2 => $artist,
 		favorites_url => 'tidal://album:' . $albumId,
 		type => 'playlist',
-		url => \&getAlbum,
 		image => Plugins::TIDAL::API->getImageUrl($remoteMeta, 'usePlaceholder'),
-		passthrough => [{ id => $albumId }],
+		menuLink => "tidal:album:$albumId",
 	} if $albumId;
 
 	foreach my $_artist (@$artists) {
@@ -385,42 +363,29 @@ sub trackInfoMenu {
 	push @$items, {
 		name => cstring($client, 'PLUGIN_TIDAL_TRACK_MIX'),
 		type => 'playlist',
-		url => \&getTrackRadio,
 		image => 'plugins/TIDAL/html/mix_MTL_svg_stream.png',
-		passthrough => [{ id => $trackId }],
+		menuLink => "tidal:track_mix:$trackId",
 	} if $trackId;
 
 	push @$items, {
 		name => "$search " . cstring($client, 'ARTIST') . " '$artist'",
 		type => 'link',
-		url => \&search,
+		menuLink => $pages->textLink('search_artists', $artist),
 		image => 'html/images/artists.png',
-		passthrough => [ {
-			type => 'artists',
-			query => $artist,
-		} ],
 	} if $artist;
 
 	push @$items, {
 		name => "$search " . cstring($client, 'ALBUM') . " '$album'",
 		type => 'link',
-		url => \&search,
+		menuLink => $pages->textLink('search_albums', $album),
 		image => 'html/images/albums.png',
-		passthrough => [ {
-			type => 'albums',
-			query => $album,
-		} ],
 	} if $album;
 
 	push @$items, {
 		name => "$search " . cstring($client, 'SONG') . " '$title'",
 		type => 'link',
-		url => \&search,
+		menuLink => $pages->textLink('search_songs', $title),
 		image => 'html/images/playall.png',
-		passthrough => [ {
-			type => 'tracks',
-			query => $title,
-		} ],
 	} if $title;
 
 	# if we are playing a tidal track, then we can add it to favorites or playlists
@@ -442,7 +407,7 @@ sub trackInfoMenu {
 
 	return {
 		type => 'outlink',
-		items => $items,
+		items => $pages->rows($items),
 		name => cstring($client, 'PLUGIN_TIDAL_ON_TIDAL'),
 	};
 }
@@ -493,11 +458,10 @@ sub _objInfoMenu {
 
 	push @$items, {
 		name => cstring($client, 'SEARCH'),
-		url  => \&searchEverything,
-		passthrough => [{
-			query => join(' ', $artist, $album, $track),
-		}]
+		menuLink => $pages->textLink('search_everything', join(' ', $artist, $album, $track)),
 	};
+
+	$pages->rows($items);
 
 	my $menu;
 	if ( scalar @$items == 1) {
@@ -514,77 +478,23 @@ sub _objInfoMenu {
 	return $menu if $menu;
 }
 
-# e.g. "item_id:7 search:bingo", or "item_id:7_bingo.2" for what is below
-sub _hasSearchText {
-	my $params = shift || {};
-	my $itemId = $params->{item_id};
-
-	return unless defined $itemId;
-	return $itemId =~ /^\d+_/ || ($itemId =~ /^\d+$/ && defined $params->{search});
+sub menu_searches {
+	my ($client, $cb, $args) = @_;
+	my @recent = @{ $prefs->get('recentSearches') || [] };
+	$cb->($pages->searches($args, cstring($client, 'PLUGIN_TIDAL_NEW_SEARCH'), @recent));
 }
 
-sub getSearches {
-	my ( $client, $cb, $args, $params ) = @_;
+sub menu_search {
+	my ( $client, $cb, $args, $id ) = @_;
+	my $text = $pages->text($id);
 
-	# Whether a text is new or a recent one, search for it with the item_id of Search
-	# itself. The position in this list would change with the next search. The web UI
-	# and players with a text display can't deal with an item_id here.
-	my $searchAction = sub {
-		my ($itemId, %params) = @_;
-		return $args->{isWeb} || $args->{isButton} ? () : ( items => {
-			command     => [ 'tidal', 'items' ],
-			fixedParams => { menu => 'tidal', item_id => $itemId, %params },
-		} );
-	};
+	# The web UI goes by the position of a recent search, so it has to stay there
+	addRecentSearch($text) unless $args->{isWeb} && !defined $args->{search};
 
-	my $items = [{
-		name => cstring($client, 'PLUGIN_TIDAL_NEW_SEARCH'),
-		type => 'search',
-		url  => \&newSearch,
-		itemActions => {
-			$searchAction->( $params->{position}, search => '__TAGGEDINPUT__', cachesearch => 1 ),
-		},
-	}];
-
-	foreach my $search ( @{ $prefs->get('recentSearches') || [] } ) {
-		push @$items, {
-			name => $search,
-			type => 'link',
-			url  => sub {
-				my ($client, $cb, $args) = @_;
-
-				# players with a text display get here only when the search is opened
-				addRecentSearch($search) if $args->{isButton};
-
-				$cb->({
-					items => searchMenu($client, { search => lc($search) })->{items}
-				});
-			},
-			itemActions => {
-				info => {
-					command     => [ 'tidal', 'recentsearches' ],
-					fixedParams => { deleteMenu => $search },
-				},
-				$searchAction->( $params->{position} . '_' . uri_escape_utf8($search, '^A-Za-z0-9') ),
-			},
-		};
-	}
-
-	$cb->({ items => $items });
-}
-
-sub newSearch {
-	my ( $client, $cb, $args ) = @_;
-
-	my $items = searchMenu($client, { search => lc($args->{search}) })->{items};
-
-	# Whoever asks for less than all items is looking for one of them, or is on
-	# the way to what is below, e.g. to refresh a row on Material's home screen.
-	# Players with a text display don't tell a quantity, but only ask when the
-	# search is opened.
-	addRecentSearch($args->{search}) if $args->{isButton} || ($args->{quantity} || 0) > @$items;
-
-	$cb->({ items => $items });
+	$cb->({
+		name  => $text,
+		items => _searchKinds($client, $text),
+	});
 }
 
 sub addRecentSearch {
@@ -643,35 +553,24 @@ sub recentSearchesCLI {
 sub searchMenu {
 	my ( $client, $tags ) = @_;
 
-	my $searchParam = { query => $tags->{search} };
-
 	return {
 		name => cstring($client, 'PLUGIN_TIDAL_NAME'),
-		items => [{
-			name => cstring($client, 'EVERYTHING'),
-			url  => \&searchEverything,
-			passthrough => [ $searchParam ],
-		},{
-			name => cstring($client, 'PLAYLISTS'),
-			url  => \&search,
-			passthrough => [ { %$searchParam, type => 'playlists'	} ],
-		},{
-			name => cstring($client, 'ARTISTS'),
-			url  => \&search,
-			passthrough => [ { %$searchParam, type => 'artists' } ],
-		},{
-			name => cstring($client, 'ALBUMS'),
-			url  => \&search,
-			passthrough => [ { %$searchParam, type => 'albums' } ],
-		},{
-			name => cstring($client, 'SONGS'),
-			url  => \&search,
-			passthrough => [ { %$searchParam, type => 'tracks' } ],
-		}]
+		items => $pages->rows(_searchKinds($client, $tags->{search})),
 	};
 }
 
-sub getCollectionPlaylists {
+sub _searchKinds {
+	my ( $client, $text ) = @_;
+
+	return [ map {
+		{
+			name => cstring($client, uc),
+			menuLink => $pages->textLink("search_$_", lc($text)),
+		}
+	} qw(everything playlists artists albums songs) ];
+}
+
+sub menu_playlists {
 	my ( $client, $cb, $args, $params ) = @_;
 
 	getAPIHandler($client)->getCollectionPlaylists(sub {
@@ -682,11 +581,12 @@ sub getCollectionPlaylists {
 		$cb->( {
 			items => $items
 		} );
-	}, $args->{quantity} != 1 );
+	# only the first part of a long list asks for changes: the others have to come from the same list
+	}, $args->{quantity} != 1 && !$args->{index} );
 }
 
-sub getFavorites {
-	my ( $client, $cb, $args, $params ) = @_;
+sub menu_favorites {
+	my ( $client, $cb, $args, $type ) = @_;
 
 	getAPIHandler($client)->getFavorites(sub {
 		my $items = shift;
@@ -698,24 +598,23 @@ sub getFavorites {
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{type}, $args->{quantity} != 1 );
+	}, $type, $args->{quantity} != 1 && !$args->{index} );
 }
 
-sub getArtist {
-	my ( $client, $cb, $args, $params ) = @_;
-
-	my $artistId = $params->{artistId};
+sub menu_artist {
+	my ( $client, $cb, $args, $id ) = @_;
 
 	getAPIHandler($client)->getArtist(sub {
-		my $item = _renderArtist($client, @_);
+		my $artist = shift;
 		$cb->( {
-			items => [$item]
+			items => _artistItems($client, $artist),
+			metadata => _pageMetadata($artist, Plugins::TIDAL::API->thing('artist', $artist->{id}, $artist->{name})),
 		} );
-	}, $artistId);
+	}, $id);
 }
 
-sub getSimilarArtists {
-	my ( $client, $cb, $args, $params ) = @_;
+sub menu_similar_artists {
+	my ( $client, $cb, $args, $id ) = @_;
 
 	getAPIHandler($client)->similarArtists(sub {
 		my $items = shift;
@@ -725,43 +624,67 @@ sub getSimilarArtists {
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{id});
+	}, $id);
 }
 
-sub getArtistAlbums {
-	my ( $client, $cb, $args, $params ) = @_;
+sub menu_artist_compilations { menu_artist_albums(@_, 'COMPILATIONS') }
+sub menu_artist_singles { menu_artist_albums(@_, 'EPSANDSINGLES') }
+
+sub menu_artist_albums {
+	my ( $client, $cb, $args, $id, $type ) = @_;
 
 	getAPIHandler($client)->artistAlbums(sub {
 		my $items = _renderAlbums(@_);
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{id}, $params->{type});
+	}, $id, $type);
 }
 
+sub menu_artist_tracks { getArtistTopTracks(@_) }
+
 sub getArtistTopTracks {
-	my ( $client, $cb, $args, $params ) = @_;
+	my ( $client, $cb, $args, $id ) = @_;
 
 	getAPIHandler($client)->artistTopTracks(sub {
 		my $items = _renderTracks(@_);
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{id});
+	}, $id);
 }
 
+sub menu_track {
+	my ( $client, $cb, $args, $id ) = @_;
+
+	my $render = sub {
+		my $track = shift || {};
+		$cb->( {
+			name => $track->{title},
+			image => $track->{cover},
+			items => _renderTracks([ $track->{id} ? $track : () ], { addArtistToTitle => 1 }),
+		} );
+	};
+
+	# If songs are added one by one and we had to ask for each, the fastest answer would come first. Those of a list are cached.
+	my $track = Slim::Utils::Cache->new->get("tidal_meta_$id");
+	$track && $track->{title} ? $render->($track) : getAPIHandler($client)->track($render, $id);
+}
+
+sub menu_track_mix { getTrackRadio(@_) }
+
 sub getTrackRadio {
-	my ( $client, $cb, $args, $params ) = @_;
+	my ( $client, $cb, $args, $id ) = @_;
 
 	getAPIHandler($client)->trackRadio(sub {
 		my $items = _renderTracks(@_);
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{id});
+	}, $id);
 }
 
-sub getMyMixes {
+sub menu_mixes {
 	my ( $client, $cb ) = @_;
 
 	getAPIHandler($client)->myMixes(sub {
@@ -772,54 +695,105 @@ sub getMyMixes {
 	});
 }
 
+sub menu_mix { getMix(@_) }
+
 sub getMix {
-	my ( $client, $cb, $args, $params ) = @_;
+	my ( $client, $cb, $args, $id ) = @_;
 
 	getAPIHandler($client)->mix(sub {
 		my $items = _renderTracks(@_);
 		$cb->( {
+			# what its "More" needs to play and save it
+			name => Slim::Utils::Cache->new->get("tidal_mix_$id") || cstring($client, 'PLUGIN_TIDAL_ARTIST_MIX'),
+			favorites_url => "tidal://mix:$id",
+			type => 'playlist',
+			url => \&handleFeed,
 			items => $items
 		} );
-	}, $params->{id});
+	}, $id);
 }
+
+sub menu_album { getAlbum(@_) }
 
 sub getAlbum {
-	my ( $client, $cb, $args, $params ) = @_;
+	my ( $client, $cb, $args, $id ) = @_;
 
-	getAPIHandler($client)->albumTracks(sub {
-		my $items = _renderTracks(shift);
+	my $api = getAPIHandler($client);
+
+	# The tracks lack some details of the album, e.g. its artist.
+	_requestAll(sub {
+		my ($album, $tracks) = @_;
+		$album ||= { id => $id };
+
+		my $metadata = _pageMetadata($album, Plugins::TIDAL::API->albumMetadata($album));
+		$metadata->{year} = substr($album->{releaseDate}, 0, 4) if $album->{releaseDate};
+		$metadata->{tracks} = $album->{numberOfTracks} if defined $album->{numberOfTracks};
+		$metadata->{secs} = $album->{duration} if defined $album->{duration};
+
 		$cb->( {
-			items => $items
+			items => _renderTracks($tracks),
+			metadata => $metadata,
 		} );
-	}, $params->{id});
+	},
+		sub { $api->album(shift, $id) },
+		sub { $api->albumTracks(shift, $id) },
+	);
 }
 
-sub getGenres {
+# run some requests at once, and call back with the first result of each
+sub _requestAll {
+	my ($cb, @requests) = @_;
+
+	Async::Util::amap(
+		inputs => \@requests,
+		action => sub {
+			my ($request, $acb) = @_;
+			# amap needs a defined result
+			$request->(sub { $acb->([ $_[0] ]) });
+		},
+		cb => sub { $cb->(map { $_->[0] } @{$_[0]}) },
+	);
+}
+
+sub _pageMetadata {
+	my ($item, $metadata) = @_;
+	return { %$metadata, image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder') };
+}
+
+sub menu_genres {
 	my ( $client, $callback ) = @_;
 
 	getAPIHandler($client)->genres(sub {
-		my $items = [ map { _renderItem($client, $_, { handler => \&getGenreItems }) } @{$_[0]} ];
+		my $items = [ map { _renderCategory('genre', $_) } @{$_[0]} ];
 
 		$callback->( { items => $items } );
 	});
 }
 
-sub getGenreItems {
-	my ( $client, $cb, $args, $params ) = @_;
+sub menu_genre {
+	my ( $client, $cb, $args, $id ) = @_;
+	my ($path, $type) = split /:/, $id;
+
+	return getAPIHandler($client)->genres(sub {
+		$cb->( {
+			items => _categoryItems($client, 'genre', first { $_->{path} eq $path } @{$_[0]})
+		} );
+	}) if !$type;
+
 	getAPIHandler($client)->genreByType(sub {
 		my $items = [ map { _renderItem($client, $_, { addArtistToTitle => 1 } ) } @{$_[0]} ];
 
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{path}, $params->{type} );
+	}, $path, $type );
 }
 
-sub getFeatured {
+sub menu_features {
 	my ( $client, $cb, $args, $params ) = @_;
 
 	getAPIHandler($client)->featured(sub {
-		my $items = [ map { _renderItem($client, $_, { handler => \&getFeaturedItem }) } @{$_[0]} ];
+		my $items = [ map { _renderCategory('feature', $_) } @{$_[0]} ];
 
 		$cb->( {
 			items => $items
@@ -827,7 +801,29 @@ sub getFeatured {
 	});
 }
 
-sub getHome {
+sub menu_feature {
+	my ( $client, $cb, $args, $id ) = @_;
+	my ($path, $type) = split /:/, $id;
+
+	return getAPIHandler($client)->featured(sub {
+		$cb->( {
+			items => _categoryItems($client, 'feature', first { $_->{path} eq $path } @{$_[0]})
+		} );
+	}) if !$type;
+
+	getAPIHandler($client)->featuredItem(sub {
+		my $items = [ map { _renderItem($client, $_, { addArtistToTitle => 1 }) } @{$_[0]} ];
+
+		$cb->( {
+			items => $items
+		} );
+	},{
+		id => $path,
+		type => $type,
+	});
+}
+
+sub menu_home {
 	my ( $client, $cb, $args, $params ) = @_;
 
 	getAPIHandler($client)->home(sub {
@@ -837,8 +833,7 @@ sub getHome {
 			{
 				name => $_->{title},
 				type => 'link',
-				url => $_->{type} eq 'HIGHLIGHT_MODULE' ? \&getHighlights : \&getModule,
-				passthrough => [ { module => $_ } ],
+				menuLink => 'tidal:home_section:' . _sectionKey($_),
 			}
 		} grep {
 			my $knownType = ($_->{type} =~ MODULE_MATCH_REGEX || $_->{type} eq 'HIGHLIGHT_MODULE');
@@ -857,10 +852,33 @@ sub getHome {
 	} );
 }
 
-sub getHighlights {
-	my ( $client, $cb, $args, $params ) = @_;
+# The home page is kept for an hour. After that it may not have the section any more.
+sub menu_home_all { menu_home_section(@_, \&getDataPage) }
 
-	my $module = $params->{module};
+sub menu_home_section {
+	my ( $client, $cb, $args, $key, $render ) = @_;
+
+	getAPIHandler($client)->home(sub {
+		my $module = first { _sectionKey($_) eq $key } @{$_[0]};
+		return $cb->() unless $module;
+
+		$render ||= $module->{type} eq 'HIGHLIGHT_MODULE' ? \&getHighlights : \&getModule;
+		$render->($client, $cb, $args, $module);
+	});
+}
+
+# A personal one is known by its kind and what it is about, e.g. "BASED_ON_YOUR_INTERESTS_2:chamber%20pop"
+sub _sectionKey {
+	my $module = shift;
+	my ($about) = ($module->{viewAll} || '') =~ /\bitemId=([^&]+)/;
+	my ($uuid)  = (($module->{showMore} || {})->{apiPath} || '') =~ m{/single-module-page/[^/]+/\d+/([^/]+)};
+
+	return join(':', grep { $_ } $module->{moduleId} || $uuid || $module->{id}, $about);
+}
+
+sub getHighlights {
+	my ( $client, $cb, $args, $module ) = @_;
+
 	my $items = [];
 
 	foreach my $entry (@{$module->{highlights}}) {
@@ -883,10 +901,7 @@ sub getHighlights {
 }
 
 sub getModule {
-	my ( $client, $cb, $args, $params ) = @_;
-
-	my $module = $params->{module};
-	return $cb->() if $module->{type} !~ MODULE_MATCH_REGEX;
+	my ( $client, $cb, $args, $module ) = @_;
 
 	my $items = $module->{pagedList}->{items} || $module->{items};
 	$items = Plugins::TIDAL::API->cacheTrackMetadata($items) if $module->{type} eq 'TRACK_LIST';
@@ -907,12 +922,7 @@ sub getModule {
 		name => $module->{showMore}->{title},
 		type => 'link',
 		image => __PACKAGE__->_pluginDataFor('icon'),
-		url => \&getDataPage,
-		passthrough => [ {
-			page => $module->{pagedList}->{dataApiPath},
-			limit => $module->{pagedList}->{totalNumberOfItems},
-			type => $module->{type},
-		} ],
+		menuLink => 'tidal:home_all:' . _sectionKey($module),
 	} if $module->{showMore} && @$items < $module->{pagedList}->{totalNumberOfItems};
 
 	$cb->({
@@ -921,47 +931,31 @@ sub getModule {
 }
 
 sub getDataPage {
-	my ( $client, $cb, $args, $params ) = @_;
+	my ( $client, $cb, $args, $module ) = @_;
 
-	return $cb->() if $params->{type} !~ /MIX_LIST|PLAYLIST_LIST|ALBUM_LIST|TRACK_LIST/;
+	return $cb->() if $module->{type} !~ /MIX_LIST|PLAYLIST_LIST|ALBUM_LIST|TRACK_LIST/;
 
 	getAPIHandler($client)->dataPage(sub {
 		my $items = shift;
 
-		$items = Plugins::TIDAL::API->cacheTrackMetadata($items) if $params->{type} eq 'TRACK_LIST';
+		$items = Plugins::TIDAL::API->cacheTrackMetadata($items) if $module->{type} eq 'TRACK_LIST';
 		$items = [ map { _renderItem($client, $_, { addArtistToTitle => 1 }) } @$items ];
 
 		$cb->({
 			items => $items
 		});
-	}, $params->{page}, $params->{limit} );
+	}, $module->{pagedList}->{dataApiPath}, $module->{pagedList}->{totalNumberOfItems} );
 }
 
-sub getFeaturedItem {
-	my ( $client, $cb, $args, $params ) = @_;
-
-	getAPIHandler($client)->featuredItem(sub {
-		my $items = [ map { _renderItem($client, $_, { addArtistToTitle => 1 }) } @{$_[0]} ];
-
-		$cb->( {
-			items => $items
-		} );
-	},{
-		id => $params->{path},
-		type => $params->{type},
-	});
-}
-
-sub getMoods {
+sub menu_moods {
 	my ( $client, $callback, $args, $params ) = @_;
 	getAPIHandler($client)->moods(sub {
 		my $items = [ map {
 			{
 				name => $_->{name},
 				type => 'link',
-				url => \&getMoodPlaylists,
+				menuLink => "tidal:mood:$_->{path}",
 				image => Plugins::TIDAL::API->getImageUrl($_, 'usePlaceholder', 'mood'),
-				passthrough => [ { mood => $_->{path} } ],
 			};
 		} @{$_[0]} ];
 
@@ -969,40 +963,45 @@ sub getMoods {
 	} );
 }
 
-sub getMoodPlaylists {
-	my ( $client, $cb, $args, $params ) = @_;
+sub menu_mood {
+	my ( $client, $cb, $args, $path ) = @_;
 	getAPIHandler($client)->moodPlaylists(sub {
 		my $items = [ map { _renderPlaylist($_) } @{$_[0]->{items}} ];
 
 		$cb->( {
 			items => $items
 		} );
-	}, $params->{mood} );
+	}, $path );
 }
 
+sub menu_playlist { getPlaylist(@_) }
+
 sub getPlaylist {
-	my ( $client, $cb, $args, $params ) = @_;
+	my ( $client, $cb, $args, $uuid ) = @_;
 
 	my $api = getAPIHandler($client);
 
-	# we'll only set playlist id we own it so that we can remove track later
-	my $renderArgs = {
-		playlistId => $params->{uuid}
-	} if $api->userId eq $params->{creatorId};
+	$api->playlistData(sub {
+		my $playlist = shift || {};
 
-	$api->playlist(sub {
-		my $items = _renderTracks($_[0], $renderArgs);
-		$cb->( {
-			items => $items
-		} );
-	}, $params->{uuid} );
+		$api->playlist(sub {
+			$cb->( {
+				name => $playlist->{title},
+				# Only our own playlists let us remove a track.
+				items => _renderTracks($_[0], { playlistId => $api->userId eq ($playlist->{creator}->{id} || 0) && $uuid }),
+				metadata => _pageMetadata($playlist, Plugins::TIDAL::API->thing('playlist', $uuid, $playlist->{title})),
+			} );
+		}, $uuid );
+	}, $uuid );
 }
 
-sub search {
-	my ($client, $cb, $args, $params) = @_;
+sub menu_search_albums { search(@_, 'albums') }
+sub menu_search_artists { search(@_, 'artists') }
+sub menu_search_playlists { search(@_, 'playlists') }
+sub menu_search_songs { search(@_, 'tracks') }
 
-	$args->{search} ||= $params->{query} || $params->{search};
-	$args->{type}   ||= $params->{type};
+sub search {
+	my ($client, $cb, $args, $id, $type) = @_;
 
 	getAPIHandler($client)->search(sub {
 		my $items = shift;
@@ -1011,14 +1010,12 @@ sub search {
 		$cb->( {
 			items => $items || []
 		} );
-	}, $args);
+	}, { search => $pages->text($id), type => $type });
 
 }
 
-sub searchEverything {
-	my ($client, $cb, $args, $params) = @_;
-
-	$args->{search} ||= $params->{query};
+sub menu_search_everything {
+	my ($client, $cb, $args, $id) = @_;
 
 	getAPIHandler($client)->search(sub {
 		my $result = shift;
@@ -1026,29 +1023,28 @@ sub searchEverything {
 
 		if ($result->{topHit}) {
 			$result->{topHit}->{value}->{type} = $result->{topHit}->{type};
-			my $item = _renderItem($client, $result->{topHit}->{value});
+			my $hit = $result->{topHit}->{value};
+			($hit) = @{Plugins::TIDAL::API->cacheTrackMetadata([ $hit ])} if Plugins::TIDAL::API->typeOfItem($hit) eq 'track';
+			my $item = _renderItem($client, $hit);
 			push @$items, $item if $item;
 		}
 
-		foreach my $key ("topHit", "playlists", "artists", "albums", "tracks") {
-			next unless $result->{$key} && $result->{$key}->{totalNumberOfItems};
+		foreach my $kind (qw(playlists artists albums tracks)) {
+			next unless $result->{$kind} && $result->{$kind}->{totalNumberOfItems};
 
-			my $entries = $key ne 'tracks' ?
-						  $result->{$key}->{items} :
-						  Plugins::TIDAL::API->cacheTrackMetadata($result->{$key}->{items});
-
+			my $name = $kind =~ s/tracks/songs/r;
 			push @$items, {
-				name => cstring($client, $key =~ s/tracks/songs/r),
-				image => 'html/images/' . ($key ne 'tracks' ? $key : 'playall') . '.png',
+				name => cstring($client, uc($name)),
+				image => 'html/images/' . ($kind ne 'tracks' ? $kind : 'playall') . '.png',
 				type => 'outline',
-				items => [ map { _renderItem($client, $_) } @$entries ],
+				menuLink => "tidal:search_$name:$id",
 			}
 		}
 
 		$cb->( {
-			items => $items || []
+			items => $items
 		} );
-	}, $args);
+	}, { search => $pages->text($id) });
 
 }
 
@@ -1069,12 +1065,11 @@ sub _renderItem {
 	elsif ($type eq 'playlist') {
 		return _renderPlaylist($item);
 	}
-	elsif ($type eq 'category') {
-		return _renderCategory($client, $item, $args->{handler});
-	}
 	elsif ($type eq 'mix') {
 		return _renderMix($client, $item);
 	}
+
+	return;
 }
 
 sub _renderPlaylists {
@@ -1090,16 +1085,14 @@ sub _renderPlaylist {
 
 	return {
 		name => $item->{title},
+		metadata => Plugins::TIDAL::API->thing('playlist', $item->{uuid}, $item->{title}),
 		line1 => $item->{title},
 		line2 => join(', ', uniq(map { $_->{name} } @{$item->{promotedArtists} || []})),
 		favorites_url => 'tidal://playlist:' . $item->{uuid},
-		# see note on album
-		# play => 'tidal://playlist:' . $item->{uuid},
 		type => 'playlist',
-		url => \&getPlaylist,
+		menuLink => "tidal:playlist:$item->{uuid}",
 		# TIDAL replaces playlist pictures: favorites and pins need a URL that follows
 		image => Plugins::TIDAL::PlaylistImage->url($item, Plugins::TIDAL::API->getImageUrl($item)),
-		passthrough => [ { uuid => $item->{uuid}, creatorId => $item->{creator}->{id} } ],
 		itemActions => {
 			info => {
 				command   => ['tidal_info', 'items'],
@@ -1108,9 +1101,6 @@ sub _renderPlaylist {
 					id => $item->{uuid},
 				},
 			},
-			play => _makeAction('play', 'playlist', $item->{uuid}),
-			add => _makeAction('add', 'playlist', $item->{uuid}),
-			insert => _makeAction('insert', 'playlist', $item->{uuid}),
 		},
 	};
 }
@@ -1128,12 +1118,14 @@ sub _renderAlbum {
 
 	# we could also join names
 	my $artist = $item->{artist} || $item->{artists}->[0] || {};
+	my $metadata = Plugins::TIDAL::API->albumMetadata($item);
 	$item->{title} .= ' [E]' if $item->{explicit};
 	my $title = $item->{title};
 	$title .= ' - ' . $artist->{name} if $addArtistToTitle;
 
 	return {
 		name => $title,
+		metadata => $metadata,
 		line1 => $item->{title},
 		line2 => $artist->{name},
 		textkey => $sorted ? substr( uc($item->{title}), 0, 1 ) : undef,
@@ -1141,11 +1133,8 @@ sub _renderAlbum {
 		favorites_title => $item->{title} . ' - ' . $artist->{name},
 		favorites_type => 'playlist',
 		type => 'playlist',
-		url => \&getAlbum,
+		menuLink => $metadata->{link},
 		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
-		passthrough => [{ id => $item->{id} }],
-		# we need a 'play' for M(ore) to appear or set play, add and insert actions
-		# play => 'tidal://album:' . $item->{id},
 		itemActions => {
 			info => {
 				command   => ['tidal_info', 'items'],
@@ -1154,9 +1143,6 @@ sub _renderAlbum {
 					id => $item->{id},
 				},
 			},
-			play => _makeAction('play', 'album', $item->{id}),
-			add => _makeAction('add', 'album', $item->{id}),
-			insert => _makeAction('insert', 'album', $item->{id}),
 		},
 	};
 }
@@ -1189,11 +1175,14 @@ sub _renderTrack {
 
 	return {
 		name => $title,
+		metadata => Plugins::TIDAL::API->trackMetadata($item),
 		type => 'audio',
 		favorites_title => $item->{title} . ' - ' . $item->{artist}->{name},
 		line1 => $item->{title},
 		line2 => $item->{artist}->{name},
 		on_select => 'play',
+		menuLink => "tidal:track:$item->{id}",
+		playAsShown => 1,
 		url => $url,
 		play => $url,
 		playall => 1,
@@ -1219,27 +1208,21 @@ sub _renderArtists {
 	} @{$results->{items}} ];
 }
 
-sub _renderArtist {
-	my ($client, $item, $args) = @_;
-
-	$args ||= {};
+sub _artistItems {
+	my ($client, $item) = @_;
 
 	my $items = [{
 		name => cstring($client, 'PLUGIN_TIDAL_TOP_TRACKS'),
-		url => \&getArtistTopTracks,
-		passthrough => [{ id => $item->{id} }],
+		menuLink => "tidal:artist_tracks:$item->{id}",
 	},{
 		name => cstring($client, 'ALBUMS'),
-		url => \&getArtistAlbums,
-		passthrough => [{ id => $item->{id} }],
+		menuLink => "tidal:artist_albums:$item->{id}",
 	},{
 		name => cstring($client, 'PLUGIN_TIDAL_EP_SINGLES'),
-		url => \&getArtistAlbums,
-		passthrough => [{ id => $item->{id}, type => 'EPSANDSINGLES' }],
+		menuLink => "tidal:artist_singles:$item->{id}",
 	},{
 		name => cstring($client, 'COMPILATIONS'),
-		url => \&getArtistAlbums,
-		passthrough => [{ id => $item->{id}, type => 'COMPILATIONS' }],
+		menuLink => "tidal:artist_compilations:$item->{id}",
 	}];
 
 	foreach (keys %{$item->{mixes} || {}}) {
@@ -1249,16 +1232,22 @@ sub _renderArtist {
 			name => cstring($client, "PLUGIN_TIDAL_$_"),
 			favorites_url => 'tidal://mix:' . $item->{mixes}->{$_},
 			type => 'playlist',
-			url => \&getMix,
-			passthrough => [{ id => $item->{mixes}->{$_} }],
+			menuLink => "tidal:mix:$item->{mixes}->{$_}",
 		};
 	}
 
 	push @$items, {
 		name => cstring($client, "PLUGIN_TIDAL_SIMILAR_ARTISTS"),
-		url => \&getSimilarArtists,
-		passthrough => [{ id => $item->{id} }],
+		menuLink => "tidal:similar_artists:$item->{id}",
 	};
+
+	return $items;
+}
+
+sub _renderArtist {
+	my ($client, $item, $args) = @_;
+
+	$args ||= {};
 
 	my $itemActions = {
 		info => {
@@ -1270,18 +1259,12 @@ sub _renderArtist {
 		},
 	};
 
-	return scalar @$items > 1
-	? {
+	return {
 		name => $item->{name},
+		metadata => Plugins::TIDAL::API->thing('artist', $item->{id}, $item->{name}),
 		textkey => $args->{sorted} ? substr( uc($item->{name}), 0, 1 ) : undef,
 		type => 'outline',
-		items => $items,
-		itemActions => $itemActions,
-		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
-	}
-	: {
-		%{$items->[0]},
-		name => $item->{name},
+		menuLink => "tidal:artist:$item->{id}",
 		itemActions => $itemActions,
 		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
 	};
@@ -1290,70 +1273,41 @@ sub _renderArtist {
 sub _renderMix {
 	my ($client, $item) = @_;
 
+	# TIDAL doesn't tell it with the songs of a mix
+	Slim::Utils::Cache->new->set("tidal_mix_$item->{id}", $item->{title}, '90 days');
+
 	return {
 		name => $item->{title},
 		line1 => $item->{title},
 		line2 => join(', ', uniq(map { $_->{name} } @{$item->{artists}})),
 		favorites_url => 'tidal://mix:' . $item->{id},
 		type => 'playlist',
-		url => \&getMix,
+		menuLink => "tidal:mix:$item->{id}",
 		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder'),
-		passthrough => [{ id => $item->{id} }],
 	};
 }
 
 sub _renderCategory {
-	my ($client, $item, $renderer) = @_;
-
-	my $path = $item->{path};
-	my $items = [];
-
-	push @$items, {
-		name => cstring($client, 'PLAYLISTS'),
-		type  => 'link',
-		url   => $renderer,
-		passthrough => [ { path => $path, type => 'playlists' } ],
-	} if $item->{hasPlaylists};
-
-	push @$items, {
-		name => cstring($client, 'ARTISTS'),
-		type  => 'link',
-		url   => $renderer,
-		passthrough => [ { path => $path, type => 'artists' } ],
-	} if $item->{hasArtists};
-
-	push @$items, {
-		name => cstring($client, 'ALBUMS'),
-		type  => 'link',
-		url   => $renderer,
-		passthrough => [ { path => $path, type => 'albums' } ],
-	} if $item->{hasAlbums};
-
-	push @$items, {
-		name => cstring($client, 'SONGS'),
-		type  => 'link',
-		url   => $renderer,
-		passthrough => [ { path => $path, type => 'tracks' } ],
-	} if $item->{hasTracks};
+	my ($kind, $item) = @_;
 
 	return {
 		name => $item->{name},
-		type => 'outline',
-		items => $items,
+		type => 'link',
+		menuLink => "tidal:$kind:$item->{path}",
 		image => Plugins::TIDAL::API->getImageUrl($item, 'usePlaceholder', 'genre'),
-		passthrough => [ { path => $item->{path} } ],
 	};
 }
 
-sub _makeAction {
-	my ($action, $type, $id) = @_;
-	return {
-		command => ['tidal_browse', 'playlist', $action],
-		fixedParams => {
-			type => $type,
-			id => $id,
-		},
-	};
+sub _categoryItems {
+	my ($client, $kind, $item) = @_;
+
+	return [ map {
+		{
+			name => cstring($client, $_ eq 'Tracks' ? 'SONGS' : uc($_)),
+			type => 'link',
+			menuLink => "tidal:$kind:$item->{path}:" . lc($_),
+		}
+	} grep { $item->{"has$_"} } qw(Playlists Artists Albums Tracks) ];
 }
 
 sub getAPIHandler {

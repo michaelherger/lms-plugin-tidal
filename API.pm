@@ -197,6 +197,40 @@ sub cacheTrackMetadata {
 	} @$tracks ];
 }
 
+# What something is, for clients. The link opens it: "tidal items link:tidal:album:123"
+sub thing {
+	my ($class, $type, $id, $title) = @_;
+	$id = undef if $type eq 'artist' && $title =~ /^various\s*artists$/i;  # there is no page for them
+	return { title => $title, $id ? (link => "tidal:$type:$id") : () };
+}
+
+# For a track as cacheTrackMetadata() returns it. Don't cache the result: tracks are cached for months, and those from
+# before an update would lack it.
+sub trackMetadata {
+	my ($class, $track) = @_;
+	return {
+		%{ $class->thing('track', $track->{id}, $track->{title}) },
+		artists => $class->artists($track),
+		$track->{album} ? (album => $class->thing('album', $track->{album_id}, $track->{album})) : (),
+	};
+}
+
+sub albumMetadata {
+	my ($class, $album) = @_;
+	return {
+		%{ $class->thing('album', $album->{id}, $album->{title}) },
+		artists => $class->artists($album),
+	};
+}
+
+# the main one first
+sub artists {
+	my ($class, $item) = @_;
+	my $main = $item->{artist};
+	my @artists = (($main) x !!$main, grep { !$main || $_->{id} ne $main->{id} } @{$item->{artists} || []});
+	return [ map { $class->thing('artist', $_->{id}, $_->{name}) } @artists ];
+}
+
 sub getHumanReadableName {
 	my ($class, $profile) = @_;
 	return $profile->{nickname} || $profile->{firstName} || $profile->{fullName} || $profile->{username};

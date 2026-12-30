@@ -173,11 +173,9 @@ sub explodePlaylist {
 		return $cb->( [ "tidal://$id." . Plugins::TIDAL::API::getFormat() ] ) if $type eq 'track';
 
 		my $method;
-		my $params = { id => $id };
 
 		if ($type eq 'playlist') {
 			$method = \&Plugins::TIDAL::Plugin::getPlaylist;
-			$params = { uuid => $id };
 		}
 		elsif ($type eq 'album') {
 			$method = \&Plugins::TIDAL::Plugin::getAlbum;
@@ -189,7 +187,7 @@ sub explodePlaylist {
 			$method = \&Plugins::TIDAL::Plugin::getMix;
 		}
 
-		$method->($client, $cb, {}, $params);
+		$method->($client, $cb, {}, $id);
 		main::INFOLOG && $log->is_info && $log->info("Getting $url: method: $method, id: $id");
 	}
 	else {
@@ -339,6 +337,8 @@ sub getMetadataFor {
 
 	# if metadata is in cache, we just need to add bitrate
 	if (ref $meta) {
+		$meta->{metadata} = Plugins::TIDAL::API->trackMetadata($meta);
+
 		# TODO - remove if we decide to move to our own cache file which we can version
 		$meta->{artist} = $meta->{artist}->{name} if ref $meta->{artist};
 
